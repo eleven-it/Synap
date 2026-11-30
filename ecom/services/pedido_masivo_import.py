@@ -18,13 +18,20 @@ import io
 import logging
 import re
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from urllib.parse import unquote, urlsplit
 
+from django.conf import settings
 from django.db import transaction
 from openpyxl import Workbook, load_workbook
+from openpyxl.drawing.image import Image as ExcelImage
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor, XDRPositiveSize2D
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.units import pixels_to_EMU
 from openpyxl.worksheet.datavalidation import DataValidation
+from PIL import Image as PILImage, ImageOps
 
 from core.mysql_pool import get_mysql_pool
 from core.utils.administranet_types import str_or_default, to_decimal_or_none, to_int_or_none
@@ -483,6 +490,40 @@ def _rotulo_columna_suc(s: Dict[str, Any]) -> str:
     return calle
 
 
+def _miniatura_foto_local(foto_url: str, site_url: str) -> Optional[bytes]:
+    """Miniatura de una foto estática propia; nunca solicita URLs externas."""
+    parsed = urlsplit(foto_url)
+    site = urlsplit(site_url)
+    if parsed.scheme or parsed.netloc:
+        if parsed.scheme not in ("http", "https") or not site.netloc or parsed.netloc != site.netloc:
+            return None
+    static_prefix = urlsplit(str(settings.STATIC_URL)).path.rstrip("/") + "/"
+    path = unquote(parsed.path)
+    if not path.startswith(static_prefix):
+        return None
+    relative = path[len(static_prefix):]
+    root = (Path(settings.BASE_DIR) / "ecom" / "static" / "ecom" / "img" / "bestsox_productos").resolve()
+    source = (Path(settings.BASE_DIR) / "ecom" / "static" / relative).resolve()
+    if not source.is_relative_to(root) or source.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        return None
+    try:
+        if source.stat().st_size > 8 * 1024 * 1024:
+            return None
+        with PILImage.open(source) as original:
+            preview = ImageOps.exif_transpose(original)
+            preview.thumbnail((88, 58))
+            canvas = PILImage.new("RGB", preview.size, "white")
+            if preview.mode == "RGBA":
+                canvas.paste(preview, mask=preview.getchannel("A"))
+            else:
+                canvas.paste(preview.convert("RGB"))
+            output = io.BytesIO()
+            canvas.save(output, format="JPEG", quality=72, optimize=True)
+            return output.getvalue()
+    except (OSError, ValueError, PILImage.DecompressionBombError):
+        return None
+
+
 def generar_plantilla_excel(
     draft: EcomPedidoMasivoDraft,
     *,
@@ -532,7 +573,7 @@ def generar_plantilla_excel(
         "",
         "Al importar se reemplaza todo el borrador. Usá la plantilla de este mismo pedido.",
         "Hay una fila por color/SKU. No borres la columna oculta (identifica el artículo).",
-        "La columna Foto enlaza a la imagen cuando está disponible. Completá solo precio y cantidades.",
+        "La columna Foto muestra una miniatura de imágenes propias y conserva el enlace para abrirlas. Completá solo precio y cantidades.",
     ]
     for i, texto in enumerate(instrucciones, start=1):
         ws_i.cell(i, 1, texto)
@@ -574,6 +615,7 @@ def generar_plantilla_excel(
     ws_m.sheet_state = "veryHidden"
 
     ws = wb.create_sheet(HOJA_PEDIDO, 0)
+    miniaturas: Dict[str, Optional[bytes]] = {}
     n_suc = len(sucursales)
     ws.cell(1, 1, "Código")
     ws.cell(1, 2, "Artículo")
@@ -634,7 +676,25 @@ def generar_plantilla_excel(
         if cf.value:
             cf.hyperlink = foto_url
             cf.font = Font(size=10, color="0876B9", underline="single")
-        ws.row_dimensions[fila].height = 20
+            if foto_url not in miniaturas:
+                miniaturas[foto_url] = _miniatura_foto_local(foto_url, site_url)
+            miniatura = miniaturas[foto_url]
+            if miniatura:
+                imagen = ExcelImage(io.BytesIO(miniatura))
+                imagen.anchor = OneCellAnchor(
+                    _from=AnchorMarker(
+                        col=COL_FOTO - 1,
+                        row=fila - 1,
+                        colOff=pixels_to_EMU(4),
+                        rowOff=pixels_to_EMU(23),
+                    ),
+                    ext=XDRPositiveSize2D(
+                        cx=pixels_to_EMU(imagen.width),
+                        cy=pixels_to_EMU(imagen.height),
+                    ),
+                )
+                ws.add_image(imagen)
+        ws.row_dimensions[fila].height = 74 if cf.value and miniaturas.get(foto_url) else 20
         for idx, s in enumerate(sucursales):
             col = COL_PRIMERA_SUCURSAL_V6 + idx
             idd = to_int_or_none(s.get("id_cliente_domicilio"))

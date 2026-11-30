@@ -397,10 +397,10 @@
 
       <div class="pm-simple-mobile-extras mt-2 flex flex-wrap items-center gap-2" x-show="puedeImportarExcel || (draftId && sucursales.length)" x-cloak>
         <div x-show="puedeImportarExcel" x-cloak class="pm-excel-actions flex flex-wrap items-center gap-2">
-          <label class="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+          <label class="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
             Marca de plantilla
             <select x-model="marcaPlantilla" @focus="cargarMarcasPlantilla()"
-                    class="min-h-8 max-w-[11rem] rounded-lg border border-slate-300 bg-white px-2 text-xs dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                    class="min-h-11 w-64 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
               <option value="">Todas</option>
               <template x-for="m in facetasCatalogo.marcas" :key="'plantilla-' + m.id">
                 <option :value="m.id" x-text="m.nombre"></option>
