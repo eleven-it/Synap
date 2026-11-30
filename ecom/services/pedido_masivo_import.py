@@ -1,7 +1,8 @@
 """Importación Excel de pedido masivo (matriz artículo × sucursal).
 
-Formato plantilla v5: hoja ``Pedido`` con A=SuperArt, B=nombre, C oculta=IDArt,
-D=precio unitario neto, E+=packs. Una fila por SKU.
+Formato plantilla v6: hoja ``Pedido`` con A=SuperArt, B=nombre, C oculta=IDArt,
+D=precio unitario neto, E=marca, F=foto (enlace), G+=packs. Una fila por SKU.
+v5 (sin marca/foto): D=precio y E+=packs.
 v4 (sin precio): se importan solo cantidades y el precio sale de la lista.
 v3 (sin columna IDArt): se desambigua por nombre / CodArtProv y se prioriza
 ``id_manual`` frente a colisión con ``IDArt``.
@@ -58,10 +59,13 @@ HOJA_SUCURSALES = "Sucursales"
 HOJA_INSTRUCCIONES = "Instrucciones"
 HOJA_META = "_Synap"
 MARKER_CODIGO = "codigo_articulo"
-PLANTILLA_VERSION = 5
+PLANTILLA_VERSION = 6
 MARKER_IDART = "id_articulo"
 MARKER_PRECIO = "precio"
 COL_PRECIO = 4
+COL_MARCA = 5
+COL_FOTO = 6
+COL_PRIMERA_SUCURSAL_V6 = 7
 COL_PRIMERA_SUCURSAL_V5 = 5
 COL_PRIMERA_SUCURSAL_V4 = 4
 MAX_BYTES = 8 * 1024 * 1024
@@ -421,8 +425,10 @@ def listar_articulos_plantilla_vcm(
         SELECT
             articulo.IDArt,
             COALESCE(articulo.id_manual, '') AS id_manual,
-            COALESCE(articulo.NombreArticulo, '') AS nombre
+            COALESCE(articulo.NombreArticulo, '') AS nombre,
+            COALESCE(marca.NombreMarca, '') AS nombre_marca
         FROM articulo
+        LEFT JOIN marca ON marca.CodMarca = articulo.CodigoMarca
         WHERE articulo.Discontinuo = 'No'
           AND articulo.ecommerce = 'Si'
           AND {SQL_TIPOS_ARTICULO_VENDIBLES_PEDIDO}
@@ -449,6 +455,7 @@ def listar_articulos_plantilla_vcm(
                             "id_articulo": aid,
                             "id_manual": codigo,
                             "nombre": str_or_default(row[2], ""),
+                            "nombre_marca": str_or_default(row[3], ""),
                         }
                     )
             finally:
@@ -483,7 +490,7 @@ def generar_plantilla_excel(
     marca_id: Optional[int] = None,
     site_url: str = "",
 ) -> bytes:
-    """Plantilla VCM: SuperArt + nombre + precio + cantidades. Identifica al cliente."""
+    """Plantilla VCM: artículo, marca, foto, precio y cantidades por sucursal."""
     sucursales, _marcas = _territorio(draft)
     if articulos is None:
         articulos = listar_articulos_plantilla_vcm(draft, marca_id=marca_id)
@@ -517,7 +524,7 @@ def generar_plantilla_excel(
     ws_i.title = HOJA_INSTRUCCIONES
     instrucciones = [
         "Plantilla de pedido masivo Synap — completá cantidades (packs) y, si corresponde, el precio.",
-        "Columna D = precio unitario neto de la fila (todas las sucursales). E+ = packs.",
+        "Columna D = precio unitario neto de la fila. E = marca. F = enlace a la foto. G+ = packs por sucursal.",
         "",
         f"Cliente: {id_cli} — {nombre_cli or '—'}",
         f"Vendedor: {cv if cv is not None else '—'}",
@@ -525,7 +532,7 @@ def generar_plantilla_excel(
         "",
         "Al importar se reemplaza todo el borrador. Usá la plantilla de este mismo pedido.",
         "Hay una fila por color/SKU. No borres la columna oculta (identifica el artículo).",
-        "Si el nombre del artículo aparece azul y subrayado, abrí ese enlace para ver la foto.",
+        "La columna Foto enlaza a la imagen cuando está disponible. Completá solo precio y cantidades.",
     ]
     for i, texto in enumerate(instrucciones, start=1):
         ws_i.cell(i, 1, texto)
@@ -563,7 +570,7 @@ def generar_plantilla_excel(
     ws_m.append(["draft_id", draft.pk or 0])
     ws_m.append(["plantilla_version", PLANTILLA_VERSION])
     ws_m.append(["sucursal_ids", *ids_suc])
-    ws_m.append(["col_primera_sucursal", COL_PRIMERA_SUCURSAL_V5])
+    ws_m.append(["col_primera_sucursal", COL_PRIMERA_SUCURSAL_V6])
     ws_m.sheet_state = "veryHidden"
 
     ws = wb.create_sheet(HOJA_PEDIDO, 0)
@@ -572,13 +579,15 @@ def generar_plantilla_excel(
     ws.cell(1, 2, "Artículo")
     ws.cell(1, 3, MARKER_IDART)
     ws.cell(1, COL_PRECIO, "Precio")
+    ws.cell(1, COL_MARCA, "Marca")
+    ws.cell(1, COL_FOTO, "Foto")
     for idx, s in enumerate(sucursales):
-        col = COL_PRIMERA_SUCURSAL_V5 + idx
+        col = COL_PRIMERA_SUCURSAL_V6 + idx
         ws.cell(1, col, _rotulo_columna_suc(s))
-    for col in range(1, COL_PRIMERA_SUCURSAL_V5 + max(n_suc, 1)):
+    for col in range(1, COL_PRIMERA_SUCURSAL_V6 + max(n_suc, 1)):
         c1 = ws.cell(1, col)
         c1.fill = _FILL_HDR
-        c1.font = _FONT_HDR_SUC if col >= COL_PRIMERA_SUCURSAL_V5 else _FONT_HDR
+        c1.font = _FONT_HDR_SUC if col >= COL_PRIMERA_SUCURSAL_V6 else _FONT_HDR
         c1.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
 
     for ridx, art in enumerate(articulos):
@@ -616,9 +625,18 @@ def generar_plantilla_excel(
         cp.fill = _FILL_QTY
         cp.alignment = Alignment(horizontal="right", vertical="center")
         cp.number_format = "0.00"
+        cm = ws.cell(fila, COL_MARCA, str_or_default(art.get("nombre_marca") or art.get("marca"), ""))
+        cm.fill = _FILL_LOCK
+        cm.font = _FONT_ART
+        cm.alignment = Alignment(vertical="center")
+        cf = ws.cell(fila, COL_FOTO, "Ver foto" if foto_url.startswith(("https://", "http://")) else None)
+        cf.fill = _FILL_LOCK
+        if cf.value:
+            cf.hyperlink = foto_url
+            cf.font = Font(size=10, color="0876B9", underline="single")
         ws.row_dimensions[fila].height = 20
         for idx, s in enumerate(sucursales):
-            col = COL_PRIMERA_SUCURSAL_V5 + idx
+            col = COL_PRIMERA_SUCURSAL_V6 + idx
             idd = to_int_or_none(s.get("id_cliente_domicilio"))
             qty = qty_map.get((aid, idd)) if idd is not None else None
             cell = ws.cell(fila, col, qty if qty is not None else None)
@@ -628,11 +646,11 @@ def generar_plantilla_excel(
 
     n_arts = len(articulos)
     last_row = 1 + max(n_arts, 1)
-    last_col = 4 + max(n_suc, 1)
+    last_col = COL_FOTO + max(n_suc, 1)
     if n_arts == 0:
         ws.cell(2, COL_PRECIO).fill = _FILL_QTY
         for idx in range(n_suc):
-            cell = ws.cell(2, COL_PRIMERA_SUCURSAL_V5 + idx)
+            cell = ws.cell(2, COL_PRIMERA_SUCURSAL_V6 + idx)
             cell.fill = _FILL_QTY
 
     ws.row_dimensions[1].height = 56
@@ -641,9 +659,11 @@ def generar_plantilla_excel(
     ws.column_dimensions["C"].hidden = True
     ws.column_dimensions["C"].width = 10
     ws.column_dimensions["D"].width = 12
+    ws.column_dimensions["E"].width = 20
+    ws.column_dimensions["F"].width = 15
     for idx in range(n_suc):
-        ws.column_dimensions[get_column_letter(COL_PRIMERA_SUCURSAL_V5 + idx)].width = 16
-    ws.freeze_panes = "E2"
+        ws.column_dimensions[get_column_letter(COL_PRIMERA_SUCURSAL_V6 + idx)].width = 16
+    ws.freeze_panes = "G2"
     ws.sheet_view.showGridLines = True
     ws.sheet_view.zoomScale = 100
     if n_suc:
@@ -658,7 +678,7 @@ def generar_plantilla_excel(
             error="Solo números mayores o iguales a 0 (packs).",
         )
         dv.add(
-            f"{get_column_letter(COL_PRIMERA_SUCURSAL_V5)}2:"
+            f"{get_column_letter(COL_PRIMERA_SUCURSAL_V6)}2:"
             f"{get_column_letter(last_col)}{max(last_row, 2)}"
         )
         ws.add_data_validation(dv)
@@ -1343,15 +1363,21 @@ def importar_matriz_excel(
     es_v4 = c1.replace(" ", "_") == MARKER_IDART
     d1 = _celda_str(rows[0][3] if rows[0] and len(rows[0]) > 3 else "").lower()
     ver_meta = to_int_or_none(meta.get("plantilla_version")) or 0
+    e1 = _celda_str(rows[0][4] if rows[0] and len(rows[0]) > 4 else "").lower()
+    f1 = _celda_str(rows[0][5] if rows[0] and len(rows[0]) > 5 else "").lower()
+    es_v6 = es_v4 and (ver_meta >= 6 or (e1 == "marca" and f1 == "foto"))
     es_v5 = es_v4 and (
-        ver_meta >= 5 or d1.replace(" ", "_") in (MARKER_PRECIO, "precio_unitario")
+        es_v6 or ver_meta >= 5 or d1.replace(" ", "_") in (MARKER_PRECIO, "precio_unitario")
     )
     ids_meta = meta.get("sucursal_ids") if isinstance(meta.get("sucursal_ids"), list) else []
-    col_suc_default = (
-        COL_PRIMERA_SUCURSAL_V5
-        if es_v5
-        else (COL_PRIMERA_SUCURSAL_V4 if es_v4 else 3)
-    )
+    if es_v6:
+        col_suc_default = COL_PRIMERA_SUCURSAL_V6
+    elif es_v5:
+        col_suc_default = COL_PRIMERA_SUCURSAL_V5
+    elif es_v4:
+        col_suc_default = COL_PRIMERA_SUCURSAL_V4
+    else:
+        col_suc_default = 3
     col_suc = to_int_or_none(meta.get("col_primera_sucursal")) or col_suc_default
     if es_plantilla_v2:
         headers_id = list(rows[0])
@@ -1369,11 +1395,7 @@ def importar_matriz_excel(
         headers_nom = list(rows[0])
         data_rows = rows[1:]
         fila_base = 2
-        col_suc = (
-            COL_PRIMERA_SUCURSAL_V5
-            if es_v5
-            else (COL_PRIMERA_SUCURSAL_V4 if es_v4 else 3)
-        )
+        col_suc = col_suc_default
 
     id_cli_excel = to_int_or_none(meta.get("id_cliente"))
     if id_cli_excel is None and es_plantilla_v2 and rows and len(rows[0]) > 1:
