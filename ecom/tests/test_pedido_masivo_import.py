@@ -4,6 +4,7 @@ from decimal import Decimal
 from io import BytesIO
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import TestCase
 from openpyxl import Workbook
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -17,6 +18,7 @@ from ecom.services.pedido_masivo_import import (
     HOJA_META,
     MARKER_CODIGO,
     MARKER_IDART,
+    _miniatura_foto_local,
     _articulo_vendible,
     generar_plantilla_excel,
     importar_matriz_excel,
@@ -1077,13 +1079,18 @@ class TestPlantillaExcel(TestCase):
     )
     def test_plantilla_incluye_marca_foto_marker_e_ids(self, _p, _ctx, _n, _m, _s):
         d = _draft()
+        foto_url = (
+            f"https://bestsox.test{settings.STATIC_URL}"
+            "ecom/img/bestsox_productos/03953-w001.jpg"
+        )
         raw = generar_plantilla_excel(
             d,
             articulos=[
                 {"id_articulo": 101, "id_manual": "2401", "nombre": "Media pack", "nombre_marca": "PUM",
-                  "foto_url": "https://ejemplo.test/fotos/2401.jpg"},
+                  "foto_url": foto_url},
                 {"id_articulo": 102, "id_manual": "2402", "nombre": "Media sin foto", "nombre_marca": "PUM"},
             ],
+            site_url="https://bestsox.test",
         )
         from openpyxl import load_workbook
 
@@ -1111,11 +1118,17 @@ class TestPlantillaExcel(TestCase):
         self.assertEqual(ws.cell(2, 1).value, "2401")
         self.assertEqual(ws.cell(2, 2).value, "Media pack")
         self.assertEqual(ws.cell(2, 3).value, 101)
-        self.assertEqual(ws.cell(2, 2).hyperlink.target, "https://ejemplo.test/fotos/2401.jpg")
+        self.assertEqual(ws.cell(2, 2).hyperlink.target, foto_url)
         self.assertEqual(ws.cell(2, 5).value, "PUM")
         self.assertEqual(ws.cell(2, 6).value, "Ver foto")
-        self.assertEqual(ws.cell(2, 6).hyperlink.target, "https://ejemplo.test/fotos/2401.jpg")
+        self.assertEqual(ws.cell(2, 6).hyperlink.target, foto_url)
+        self.assertEqual(len(ws._images), 1)
+        self.assertEqual(ws._images[0].anchor._from.col, 5)
+        self.assertEqual(ws._images[0].anchor._from.row, 1)
+        self.assertGreater(ws.row_dimensions[2].height, 60)
         self.assertIsNone(ws.cell(3, 6).value)
+        self.assertEqual(ws.row_dimensions[3].height, 20)
+        self.assertIsNone(_miniatura_foto_local("https://externo.test/foto.jpg", "https://bestsox.test"))
         ws_m = wb[HOJA_META]
         claves = {ws_m.cell(i, 1).value: ws_m.cell(i, 2).value for i in range(1, 8)}
         self.assertEqual(claves.get("id_cliente"), 368)
