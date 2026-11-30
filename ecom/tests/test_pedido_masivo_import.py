@@ -1075,13 +1075,14 @@ class TestPlantillaExcel(TestCase):
         "ecom.services.pedido_masivo_import._precio_real_articulo",
         return_value=Decimal("80"),
     )
-    def test_plantilla_incluye_marker_e_ids(self, _p, _ctx, _n, _m, _s):
+    def test_plantilla_incluye_marca_foto_marker_e_ids(self, _p, _ctx, _n, _m, _s):
         d = _draft()
         raw = generar_plantilla_excel(
             d,
             articulos=[
-                {"id_articulo": 101, "id_manual": "2401", "nombre": "Media pack",
-                 "foto_url": "https://ejemplo.test/fotos/2401.jpg"}
+                {"id_articulo": 101, "id_manual": "2401", "nombre": "Media pack", "nombre_marca": "PUM",
+                  "foto_url": "https://ejemplo.test/fotos/2401.jpg"},
+                {"id_articulo": 102, "id_manual": "2402", "nombre": "Media sin foto", "nombre_marca": "PUM"},
             ],
         )
         from openpyxl import load_workbook
@@ -1094,13 +1095,15 @@ class TestPlantillaExcel(TestCase):
         self.assertEqual(ws.cell(1, 2).value, "Artículo")
         self.assertEqual(ws.cell(1, 3).value, MARKER_IDART)
         self.assertEqual(ws.cell(1, 4).value, "Precio")
+        self.assertEqual(ws.cell(1, 5).value, "Marca")
+        self.assertEqual(ws.cell(1, 6).value, "Foto")
         self.assertTrue(bool(ws.column_dimensions["C"].hidden))
         self.assertFalse(bool(ws.row_dimensions[1].hidden))
         self.assertGreaterEqual(ws.row_dimensions[1].height or 0, 45)
         self.assertFalse(bool(ws.protection.sheet))
-        self.assertEqual(ws.freeze_panes, "E2")
-        self.assertIn("127", str(ws.cell(1, 5).value or ""))
-        self.assertIn("MORÓN", str(ws.cell(1, 5).value or "").replace("\n", " "))
+        self.assertEqual(ws.freeze_panes, "G2")
+        self.assertIn("127", str(ws.cell(1, 7).value or ""))
+        self.assertIn("MORÓN", str(ws.cell(1, 7).value or "").replace("\n", " "))
         self.assertIn(
             "precio",
             " ".join(str(ws.cell(1, c).value or "").lower() for c in range(1, 7)),
@@ -1109,12 +1112,16 @@ class TestPlantillaExcel(TestCase):
         self.assertEqual(ws.cell(2, 2).value, "Media pack")
         self.assertEqual(ws.cell(2, 3).value, 101)
         self.assertEqual(ws.cell(2, 2).hyperlink.target, "https://ejemplo.test/fotos/2401.jpg")
+        self.assertEqual(ws.cell(2, 5).value, "PUM")
+        self.assertEqual(ws.cell(2, 6).value, "Ver foto")
+        self.assertEqual(ws.cell(2, 6).hyperlink.target, "https://ejemplo.test/fotos/2401.jpg")
+        self.assertIsNone(ws.cell(3, 6).value)
         ws_m = wb[HOJA_META]
         claves = {ws_m.cell(i, 1).value: ws_m.cell(i, 2).value for i in range(1, 8)}
         self.assertEqual(claves.get("id_cliente"), 368)
         self.assertEqual(claves.get("cod_viajante"), 30)
-        self.assertEqual(claves.get("plantilla_version"), 5)
-        self.assertEqual(claves.get("col_primera_sucursal"), 5)
+        self.assertEqual(claves.get("plantilla_version"), 6)
+        self.assertEqual(claves.get("col_primera_sucursal"), 7)
         self.assertEqual(ws_m.cell(6, 1).value, "sucursal_ids")
         self.assertEqual(ws_m.cell(6, 2).value, 10)
         self.assertEqual(ws_m.cell(6, 3).value, 20)
@@ -1142,7 +1149,7 @@ class TestPlantillaExcel(TestCase):
     @patch("ecom.services.pedido_masivo_import._precio_real_articulo", return_value=Decimal("80"))
     @patch("ecom.services.pedido_masivo_import.asegurar_precio_fila_articulo")
     @patch("ecom.services.pedido_masivo_import.asegurar_descuento_fila_articulo")
-    def test_importa_plantilla_v4_generada(self, _d, _pr, _px, _pie, _n, _m, _s):
+    def test_importa_plantilla_v6_generada(self, _d, _pr, _px, _pie, _n, _m, _s):
         d = _draft()
         raw = generar_plantilla_excel(
             d,
@@ -1153,7 +1160,7 @@ class TestPlantillaExcel(TestCase):
         from openpyxl import load_workbook
 
         wb = load_workbook(BytesIO(raw))
-        wb["Pedido"]["E2"] = 6
+        wb["Pedido"]["G2"] = 6
         bio = BytesIO()
         wb.save(bio)
 
@@ -1191,7 +1198,7 @@ class TestPlantillaExcel(TestCase):
     @patch("ecom.services.pedido_masivo_import._precio_real_articulo", return_value=Decimal("80"))
     @patch("ecom.services.pedido_masivo_import.asegurar_precio_fila_articulo")
     @patch("ecom.services.pedido_masivo_import.asegurar_descuento_fila_articulo")
-    def test_plantilla_v4_dos_sku_mismo_superart(self, _d, _pr, _px, _pie, _n, _m, _s):
+    def test_plantilla_v6_dos_sku_mismo_superart(self, _d, _pr, _px, _pie, _n, _m, _s):
         d = _draft()
         art_a = dict(ART_OK, id_articulo=203, id_manual="3766", nombre="Blanco")
         art_b = dict(ART_OK, id_articulo=204, id_manual="3766", nombre="Negro")
@@ -1210,8 +1217,8 @@ class TestPlantillaExcel(TestCase):
         self.assertEqual(ws.cell(3, 1).value, "3766")
         self.assertEqual(ws.cell(2, 3).value, 203)
         self.assertEqual(ws.cell(3, 3).value, 204)
-        ws["E2"] = 6
-        ws["E3"] = 12
+        ws["G2"] = 6
+        ws["G3"] = 12
         bio = BytesIO()
         wb.save(bio)
 
