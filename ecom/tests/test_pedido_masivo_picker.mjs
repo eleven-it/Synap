@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+let crearApp;
+globalThis.window = {
+  Alpine: { data(nombre, factory) { if (nombre === 'pedidoMasivoApp') crearApp = factory; } },
+};
+globalThis.document = { addEventListener() {}, querySelector() { return null; } };
+await import('../static/ecom/js/pedido_masivo_app.mjs');
+
+function appMasivo() {
+  const app = crearApp();
+  app.modoSimple = false;
+  app.draftId = 17;
+  app.draftEstado = 'borrador';
+  app.idCliente = 88;
+  app.sucursales = [{ id_cliente_domicilio: 10 }, { id_cliente_domicilio: 20 }];
+  app.urls = { articulos: '/articulos', celda: '/celda', confirmar: '/confirmar' };
+  app.$nextTick = (fn) => fn?.();
+  app.mostrarAviso = () => {};
+  return app;
+}
+
+test('pedido masivo abre catálogo acotado y agrega selección a la matriz', async () => {
+  const app = appMasivo();
+  let consulta;
+  app._fetchArticulos = async (args) => { consulta = args; };
+  await app.abrirCatalogoMasivo();
+  assert.equal(app.catalogoMasivoAbierto, true);
+  assert.deepEqual(consulta, { q: '', todos: true, tam: 24 });
+  assert.deepEqual(app.articulos, []);
+
+  app.articulosBusqueda = [
+    { id_articulo: 1, nombre: 'Media', precio_unitario_neto: 100, alicuota_iva: 21 },
+    { id_articulo: 2, nombre: 'Boxer', precio_unitario_neto: 200, alicuota_iva: 21 },
+  ];
+  app.toggleSeleccionArticulo(app.articulosBusqueda[0]);
+  app.toggleSeleccionArticulo(app.articulosBusqueda[1]);
+  app.focusPrimeraCantidad = () => {};
+  app.cerrarPanelArt = () => {};
+  await app.agregarSeleccionados();
+  assert.deepEqual(app.articulos.map((a) => a.id_articulo), [1, 2]);
+  assert.equal(app.catalogoMasivoAbierto, false);
+  assert.equal(app.cantidadSeleccionados, 0);
+});
+
+test('pedido masivo guarda por sucursal y bloquea confirmación hasta terminar', async () => {
+  const app = appMasivo();
+  app.articulos = [{ id_articulo: 1, multiplo_empaque: 1 }];
+  app.marcarTotalesEstimados = () => {};
+  app.flashGuardado = () => {};
+  const guardados = [];
+  let responder;
+  app.postJson = async (url, body) => {
+    guardados.push([url, body]);
+    if (body.id_cliente_domicilio === 10) {
+      return await new Promise((resolve) => { responder = resolve; });
+    }
+    return { data: { ok: true, celda: { cantidad_packs: body.cantidad_packs } } };
+  };
+  const primero = app.onCelda(1, 10, '2');
+  assert.equal(app.puedeConfirmar, false);
+  const segundo = await app.onCelda(1, 20, '3');
+  assert.equal(segundo, true);
+  responder({ data: { ok: true, celda: { cantidad_packs: '2' } } });
+  assert.equal(await primero, true);
+  assert.equal(app.puedeConfirmar, true);
+  assert.deepEqual(guardados.map(([, body]) => [body.id_articulo, body.id_cliente_domicilio, body.cantidad_packs]), [
+    [1, 10, '2'], [1, 20, '3'],
+  ]);
+  assert.deepEqual(app.celdas, { '1:10': '2', '1:20': '3' });
+});
+
+test('pedido masivo restaura la cantidad anterior si falla el guardado', async () => {
+  const app = appMasivo();
+  app.articulos = [{ id_articulo: 1, multiplo_empaque: 1 }];
+  app.celdas = { '1:10': '2' };
+  app.marcarTotalesEstimados = () => {};
+  app.postJson = async () => { throw new Error('sin conexión'); };
+  assert.equal(await app.onCelda(1, 10, '5'), false);
+  assert.equal(app.celdas['1:10'], '2');
+  assert.equal(app.guardadosPendientes, 0);
+});
+
+test('pedido masivo no confirma mientras guarda precio y revierte un error', async () => {
+  const app = appMasivo();
+  app.puedeEditarPrecioLinea = true;
+  app.articulos = [{ id_articulo: 1, precio_unitario_neto: 100 }];
+  app.urls.precio_fila = '/precio';
+  app.marcarTotalesEstimados = () => {};
+  let responder;
+  app.postJson = async () => await new Promise((resolve) => { responder = resolve; });
+  const pendiente = app.onPrecioFila(1, '150');
+  assert.equal(app.puedeConfirmar, false);
+  responder({ data: { ok: false, error: 'Precio rechazado' } });
+  await pendiente;
+  assert.equal(app.articulos[0].precio_unitario_neto, 100);
+  assert.equal(app.guardadosPendientes, 0);
+  assert.equal(app.puedeConfirmar, true);
+});
