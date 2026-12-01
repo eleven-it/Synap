@@ -75,6 +75,20 @@ test('todas las sucursales se ven por defecto y una con cantidades no se puede o
   assert.equal(app.cambiarSucursalVisible(10, false), false);
 });
 
+test('deseleccionar todas conserva las sucursales con carga', () => {
+  const app = appMasivo();
+  assert.equal(app.deseleccionarSucursalesSinCarga(), true);
+  assert.equal(app.sucursalesVisibles.length, 0);
+  assert.equal(app.puedeConfirmar, false);
+  app.mostrarTodasSucursales();
+  app.celdas = { '1:20': '3' };
+  assert.equal(app.deseleccionarSucursalesSinCarga(), true);
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [20]);
+  assert.equal(app.cambiarSucursalVisible(20, false), false);
+  app.guardadosPendientes = 1;
+  assert.equal(app.deseleccionarSucursalesSinCarga(), false);
+});
+
 test('pedido masivo guarda por sucursal y bloquea confirmación hasta terminar', async () => {
   const app = appMasivo();
   app.articulos = [{ id_articulo: 1, multiplo_empaque: 1 }];
