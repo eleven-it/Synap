@@ -373,7 +373,8 @@ function pedidoMasivoCore() {
       return this.esBorradorEditable && !this.pedidoSoloConsulta && !this.readonly;
     },
     get puedeConfirmar() {
-      return Boolean(this.draftId && this.matrizEditable && !this.guardadosPendientes);
+      return Boolean(this.draftId && this.matrizEditable && !this.guardadosPendientes
+        && (this.modoSimple || this.sucursalesVisibles.length));
     },
     get puedeToggleCatalogo() {
       return Boolean(this.matrizEditable && this.idCliente && this.draftId);
@@ -407,10 +408,6 @@ function pedidoMasivoCore() {
         this.mostrarAviso('Esta sucursal tiene cantidades. Quitalas antes de ocultarla.', 'warning');
         return false;
       }
-      if (!visible && this.sucursalesVisibles.length <= 1) {
-        this.mostrarAviso('Dejá al menos una sucursal visible.', 'warning');
-        return false;
-      }
       const next = { ...this.sucursalesOcultas };
       if (visible) delete next[key];
       else next[key] = true;
@@ -421,6 +418,16 @@ function pedidoMasivoCore() {
     mostrarTodasSucursales() {
       this.sucursalesOcultas = {};
       this._sincronizarColumnasVisibles();
+    },
+    deseleccionarSucursalesSinCarga() {
+      if (this.modoSimple || this.guardadosPendientes) return false;
+      this.sucursalesOcultas = Object.fromEntries(
+        (this.sucursales || [])
+          .filter((s) => !this.sucursalTieneCantidad(s.id_cliente_domicilio))
+          .map((s) => [String(s.id_cliente_domicilio), true]),
+      );
+      this._sincronizarColumnasVisibles();
+      return true;
     },
     _sincronizarColumnasVisibles() {
       this.$nextTick(() => {
