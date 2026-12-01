@@ -149,6 +149,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       cargarTransporte(root, id);
       mensaje.textContent = "Cliente guardado.";
       form.classList.add("hidden");
+      window.location.reload();
     } catch (error) { mensaje.textContent = error.message; }
     finally { boton.disabled = false; }
   });
@@ -235,6 +236,21 @@ async function init() {
 
   const guardarTransporte = document.getElementById("cliente-transporte-guardar");
   iniciarGestionClientes(root, seleccionarUrl, statusEl);
+  root.addEventListener("click", async (event) => {
+    const editar = event.target.closest("[data-cliente-editar]");
+    const elegir = editar || event.target.closest("[data-cliente-seleccionar]");
+    if (!elegir) return;
+    const codigo = elegir.dataset.clienteEditar || elegir.dataset.clienteSeleccionar;
+    elegir.disabled = true;
+    try {
+      const ok = await seleccionarCliente(seleccionarUrl, codigo, statusEl);
+      if (!ok) return;
+      root.dataset.codigo = String(codigo);
+      mostrarPanelSeleccion(`${elegir.dataset.clienteNombre} (#${codigo})`);
+      cargarTransporte(root, codigo);
+      if (editar) document.getElementById("cliente-editar-abrir")?.click();
+    } finally { elegir.disabled = false; }
+  });
   if (guardarTransporte) guardarTransporte.addEventListener("click", async () => {
     const panel = document.getElementById("cliente-transporte-panel");
     const domicilio = document.getElementById("cliente-transporte-domicilio");
@@ -329,3 +345,4 @@ if (document.readyState === "loading") {
     if (statusEl) statusEl.textContent = "No se pudo inicializar la búsqueda de clientes.";
   });
 }
+
