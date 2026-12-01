@@ -108,6 +108,12 @@ def get_empresa_para_reporte(base_empresa: str) -> Dict[str, Any]:
         "domicilio": domicilio,
         "cuit_formateado": cuit_formateado,
         "logo_path": logo_path,
+        "ingresos_brutos": str(data.get("IngBrutos") or "").strip(),
+        "inicio_actividades": str(data.get("InicioAct") or "").strip(),
+        "telefono": str(data.get("Telefono") or "").strip(),
+        "email": str(data.get("Email") or "").strip(),
+        "sitio_web": str(data.get("direccion_web") or "").strip(),
+        "whatsapp": str(data.get("whatsapp") or "").strip(),
     }
 
 
@@ -216,3 +222,4 @@ def draw_report_footer(
     if pagina_actual is not None:
         pag_texto = f"Página {pagina_actual}" + (f" de {total_paginas}" if total_paginas is not None else "")
         canvas.drawRightString(canvas._pagesize[0] - margin, 12 * mm, pag_texto)
+
