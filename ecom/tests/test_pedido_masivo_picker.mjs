@@ -62,6 +62,19 @@ test('los tildados en el buscador de escritorio se agregan aunque el desplegable
   assert.equal(app.cantidadSeleccionados, 0);
 });
 
+test('todas las sucursales se ven por defecto y una con cantidades no se puede ocultar', () => {
+  const app = appMasivo();
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10, 20]);
+  assert.equal(app.cambiarSucursalVisible(20, false), true);
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10]);
+  app.mostrarTodasSucursales();
+  app.celdas = { '1:20': '3' };
+  assert.equal(app.cambiarSucursalVisible(20, false), false);
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10, 20]);
+  app.guardadosPendientes = 1;
+  assert.equal(app.cambiarSucursalVisible(10, false), false);
+});
+
 test('pedido masivo guarda por sucursal y bloquea confirmación hasta terminar', async () => {
   const app = appMasivo();
   app.articulos = [{ id_articulo: 1, multiplo_empaque: 1 }];
