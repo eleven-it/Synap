@@ -74,31 +74,82 @@ test('los tildados en el buscador de escritorio se agregan aunque el desplegable
   assert.equal(app.cantidadSeleccionados, 0);
 });
 
-test('todas las sucursales se ven por defecto y una con cantidades no se puede ocultar', () => {
+test('todas las sucursales se ven por defecto y ocultar una con carga no borra cantidades', () => {
   const app = appMasivo();
   assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10, 20]);
   assert.equal(app.cambiarSucursalVisible(20, false), true);
   assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10]);
   app.mostrarTodasSucursales();
   app.celdas = { '1:20': '3' };
-  assert.equal(app.cambiarSucursalVisible(20, false), false);
-  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10, 20]);
+  assert.equal(app.cambiarSucursalVisible(20, false), true);
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10]);
+  assert.deepEqual(app.sucursalesConCargaOcultas.map((s) => s.id_cliente_domicilio), [20]);
+  assert.equal(app.celdas['1:20'], '3');
+  assert.equal(app.puedeConfirmar, false);
   app.guardadosPendientes = 1;
   assert.equal(app.cambiarSucursalVisible(10, false), false);
 });
 
-test('deseleccionar todas conserva las sucursales con carga', () => {
+test('deseleccionar todas oculta incluso las sucursales con carga y permite restaurarlas', () => {
   const app = appMasivo();
-  assert.equal(app.deseleccionarSucursalesSinCarga(), true);
+  assert.equal(app.deseleccionarTodasSucursales(), true);
   assert.equal(app.sucursalesVisibles.length, 0);
   assert.equal(app.puedeConfirmar, false);
   app.mostrarTodasSucursales();
   app.celdas = { '1:20': '3' };
-  assert.equal(app.deseleccionarSucursalesSinCarga(), true);
+  assert.equal(app.deseleccionarTodasSucursales(), true);
+  assert.equal(app.sucursalesVisibles.length, 0);
+  assert.equal(app.celdas['1:20'], '3');
+  assert.equal(app.cambiarSucursalVisible(20, true), true);
   assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [20]);
-  assert.equal(app.cambiarSucursalVisible(20, false), false);
   app.guardadosPendientes = 1;
-  assert.equal(app.deseleccionarSucursalesSinCarga(), false);
+  assert.equal(app.deseleccionarTodasSucursales(), false);
+});
+
+test('ver todos carga la marca elegida y la búsqueda rápida conserva su listado completo', async () => {
+  const app = appMasivo();
+  app.marcaFiltro = '12';
+  const consultas = [];
+  app._fetchArticulos = async (args) => { consultas.push(args); };
+  await app.listarCatalogoCompleto();
+  assert.equal(app.qArt, '');
+  assert.equal(app.vistaCatalogoSimple, 'lista');
+  assert.deepEqual(consultas.pop(), { q: '', todos: true, tam: 5000 });
+  app.catalogoMasivoAbierto = false;
+  await app.listarTodosArticulos();
+  assert.deepEqual(consultas.pop(), { q: '', todos: true, tam: 5000 });
+});
+
+test('el catálogo completo envía la marca al servidor y permite tildar varios artículos', async () => {
+  const app = appMasivo();
+  app.marcaFiltro = '12';
+  app.catalogoMasivoAbierto = true;
+  app.abrirPanelArt = () => {};
+  let urlConsultada = '';
+  app.getJson = async (url) => {
+    urlConsultada = url;
+    return { ok: true, items: [
+      { id_articulo: 1, nombre: 'Media A' },
+      { id_articulo: 2, nombre: 'Media B' },
+    ] };
+  };
+  await app.listarCatalogoCompleto();
+  assert.match(urlConsultada, /tam=5000/);
+  assert.match(urlConsultada, /todos=1/);
+  assert.match(urlConsultada, /marca_id=12/);
+  app.toggleSeleccionArticulo(app.articulosBusqueda[0]);
+  app.toggleSeleccionArticulo(app.articulosBusqueda[1]);
+  assert.equal(app.cantidadSeleccionados, 2);
+});
+
+test('una sucursal con carga oculta impide confirmar por la API', async () => {
+  const app = appMasivo();
+  app.celdas = { '1:20': '3' };
+  app.cambiarSucursalVisible(20, false);
+  let envio = false;
+  app.postJson = async () => { envio = true; };
+  await app.confirmarLote();
+  assert.equal(envio, false);
 });
 
 test('pedido masivo guarda por sucursal y bloquea confirmación hasta terminar', async () => {
