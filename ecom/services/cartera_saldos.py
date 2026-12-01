@@ -24,9 +24,10 @@ def listar_saldos_clientes(base_empresa: str, sess_user: dict[str, Any]) -> list
                cliente.CodViajante, COALESCE(v.Nombre, '') AS vendedor
         FROM cliente AS cliente
         LEFT JOIN viajantes AS v ON v.CodViajante = cliente.CodViajante
-        WHERE COALESCE(cliente.Estado, 'Activo') = 'Activo'
+        WHERE cliente.Codigo <> 1
+          AND COALESCE(cliente.Estado, 'Activo') = 'Activo'
           {filtro_cartera}
-        ORDER BY c.nombre_cliente, c.Codigo
+        ORDER BY cliente.nombre_cliente, cliente.Codigo
     """
     with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
         cursor.execute(sql, params)
@@ -41,3 +42,4 @@ def listar_saldos_clientes(base_empresa: str, sess_user: dict[str, Any]) -> list
         }
         for row in rows
     ]
+
