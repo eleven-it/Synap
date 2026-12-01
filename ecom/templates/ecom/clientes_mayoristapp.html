@@ -4,6 +4,13 @@
 {% block title %}{{ page_title }} — Synap{% endblock %}
 
 {% block content %}
+<style>
+  [data-vista="sucursales"] #cliente-gestion-form > :not(#cliente-sucursales),
+  [data-vista="sucursal"] #cliente-gestion-form > :not(#cliente-sucursales) { display: none; }
+  [data-vista="cliente"] #cliente-seleccion-panel,
+  [data-vista="sucursales"] #cliente-seleccion-panel,
+  [data-vista="sucursal"] #cliente-seleccion-panel { display: none; }
+</style>
 <section class="min-h-screen bg-slate-50 dark:bg-slate-950 pb-24">
   <div class="w-full px-4 sm:px-6 lg:px-12 pt-6">
     {% include "ecom/includes/ventas_breadcrumb.html" with current_label=page_title %}
@@ -22,6 +29,9 @@
   <div class="relative w-full px-4 sm:px-6 lg:px-12 -mt-6">
     <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl shadow-slate-900/10"
          id="clientes-app"
+         data-vista="{{ clientes_vista }}"
+         data-codigo="{{ cliente_edit_codigo }}"
+         data-domicilio="{{ cliente_domicilio_editar }}"
          data-buscar-url="{{ clientes_buscar_api }}"
          data-seleccionar-url="{{ clientes_seleccionar_api }}"
          data-seleccionado-url="{{ clientes_seleccionado_api }}"
@@ -34,14 +44,14 @@
          data-predictive-url="{% static 'ecom/js/ecom_predictive.mjs' %}?v=4">
       {% csrf_token %}
 
-      {% if not reporte_destino %}
+      {% if not reporte_destino and clientes_vista == 'lista' %}
       <div class="px-4 pt-5 sm:px-10">
         <a href="{% url 'ecom:mayoristapp_saldos_clientes' %}"
            class="inline-flex rounded-lg border border-sky-300 px-4 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-700 dark:text-sky-200">
           Ver saldos de mi cartera
         </a>
         {% if puede_crear_cliente %}
-        <button id="cliente-nuevo-abrir" type="button" class="ml-2 rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800">Nuevo cliente</button>
+        <a href="{% url 'ecom:mayoristapp_clientes' %}?vista=cliente" class="ml-2 inline-flex rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800">Nuevo cliente</a>
         {% endif %}
       </div>
       <div class="relative px-4 pt-5 sm:px-10">
@@ -75,7 +85,8 @@
               <tr class="hover:bg-sky-50 dark:hover:bg-slate-800/70">
                 <td class="px-3 py-2 tabular-nums">{{ fila.codigo }}</td><td class="px-3 py-2 font-medium">{{ fila.nombre }}</td><td class="px-3 py-2">{{ fila.cuit }}</td><td class="px-3 py-2">{{ fila.vendedor }}</td><td class="px-3 py-2 text-right tabular-nums">$ {{ fila.saldo|floatformat:2 }}</td>
                 <td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-cliente-seleccionar="{{ fila.codigo }}" data-cliente-nombre="{{ fila.nombre }}" class="rounded-lg border border-sky-300 px-2 py-1 font-semibold text-sky-800 dark:text-sky-200">Seleccionar</button>
-                  {% if puede_editar_cliente %}<button type="button" data-cliente-editar="{{ fila.codigo }}" data-cliente-nombre="{{ fila.nombre }}" class="ml-1 rounded-lg border border-slate-300 px-2 py-1 font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200">Editar</button>{% endif %}</td>
+                  {% if puede_editar_cliente %}<a href="{% url 'ecom:mayoristapp_clientes' %}?vista=cliente&amp;cliente={{ fila.codigo }}" class="ml-1 rounded-lg border border-slate-300 px-2 py-1 font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200">Editar cliente</a>
+                  <a href="{% url 'ecom:mayoristapp_clientes' %}?vista=sucursales&amp;cliente={{ fila.codigo }}" class="ml-1 rounded-lg border border-sky-300 px-2 py-1 font-semibold text-sky-800 dark:border-sky-600 dark:text-sky-200">Sucursales</a>{% endif %}</td>
               </tr>
               {% empty %}<tr><td colspan="6" class="px-3 py-8 text-center text-slate-500">No hay clientes en la cartera con ese filtro.</td></tr>{% endfor %}
             </tbody>
@@ -93,7 +104,7 @@
       {% endif %}
 
       {% if not reporte_destino and puede_crear_cliente or not reporte_destino and puede_editar_cliente %}
-      <form id="cliente-gestion-form" class="hidden mx-4 sm:mx-10 mt-5 rounded-2xl border border-sky-200 bg-white p-4 shadow-sm dark:border-sky-800 dark:bg-slate-900 sm:p-6" autocomplete="off">
+      <form id="cliente-gestion-form" class="{% if clientes_vista == 'lista' %}hidden{% endif %} mx-4 sm:mx-10 mt-5 rounded-2xl border border-sky-200 bg-white p-4 shadow-sm dark:border-sky-800 dark:bg-slate-900 sm:p-6" autocomplete="off">
         <div class="mb-5 flex items-start gap-3 border-b border-slate-200 pb-4 dark:border-slate-700">
           <span class="material-icons rounded-xl bg-sky-100 p-2 text-sky-700 dark:bg-sky-950 dark:text-sky-300" aria-hidden="true">person_add</span>
           <div><h2 id="cliente-gestion-titulo" class="text-xl font-semibold text-slate-900 dark:text-white">Cliente</h2>
@@ -133,14 +144,23 @@
             <select name="idTransporte" class="mt-1 w-full rounded-lg border p-2 text-slate-900"></select></label>
         </div>
         {% if puede_editar_cliente %}
-        <section id="cliente-sucursales" class="mt-6 hidden rounded-xl border border-sky-200 bg-sky-50/60 p-4 dark:border-sky-800 dark:bg-sky-950/20" aria-labelledby="cliente-sucursales-titulo">
+        <section id="cliente-sucursales" class="{% if clientes_vista != 'sucursales' and clientes_vista != 'sucursal' %}hidden{% endif %} mt-6" aria-labelledby="cliente-sucursales-titulo">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div><h3 id="cliente-sucursales-titulo" class="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><span class="material-icons text-sky-700" aria-hidden="true">storefront</span> Domicilios adicionales / sucursales</h3>
               <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Cada domicilio puede tener su código de sucursal, zona y transporte. Se usa al cargar pedidos por sucursal.</p></div>
-            <button id="cliente-sucursal-nueva" type="button" class="rounded-lg border border-sky-400 px-3 py-2 text-sm font-semibold text-sky-800 dark:text-sky-200">Agregar sucursal</button>
+            <a href="{% url 'ecom:mayoristapp_clientes' %}" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-600">Volver a clientes</a>
           </div>
-          <div id="cliente-sucursales-lista" class="mt-3 flex flex-wrap gap-2"></div>
-          <div id="cliente-sucursal-editor" class="mt-4 hidden border-t border-sky-200 pt-4 dark:border-sky-800">
+          {% if clientes_vista == 'sucursales' %}
+          <div class="mt-4 flex justify-end"><a href="{% url 'ecom:mayoristapp_clientes' %}?vista=sucursal&amp;cliente={{ cliente_edit_codigo }}" class="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white">Agregar sucursal</a></div>
+          <div class="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+            <table class="w-full min-w-[760px] text-left text-sm"><thead class="bg-slate-100 text-xs uppercase dark:bg-slate-800"><tr>
+              <th class="px-3 py-2">Código</th><th class="px-3 py-2">Nombre / calle</th><th class="px-3 py-2">Zona</th><th class="px-3 py-2">Transporte</th><th class="px-3 py-2">Acción</th>
+            </tr></thead><tbody id="cliente-sucursales-lista"></tbody></table>
+          </div>
+          <p id="cliente-sucursales-status" class="mt-3 text-sm text-rose-700" role="status"></p>
+          {% endif %}
+          {% if clientes_vista == 'sucursal' %}
+          <div id="cliente-sucursal-editor" class="mt-4 border-t border-sky-200 pt-4 dark:border-sky-800">
             <h4 id="cliente-sucursal-titulo" class="mb-3 font-semibold text-slate-900 dark:text-white">Sucursal</h4>
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <label class="text-sm text-slate-700 dark:text-slate-200">Nombre / calle de la sucursal
@@ -162,14 +182,15 @@
             </div>
             <p id="cliente-sucursal-status" class="mt-3 text-sm text-slate-600 dark:text-slate-300" role="status"></p>
             <button id="cliente-sucursal-guardar" type="button" class="mt-3 min-h-10 rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white">Guardar sucursal</button>
-            <button id="cliente-sucursal-cancelar" type="button" class="ml-2 min-h-10 rounded-lg border border-slate-300 px-4 text-sm dark:text-white">Cancelar</button>
+            <a href="{% url 'ecom:mayoristapp_clientes' %}?vista=sucursales&amp;cliente={{ cliente_edit_codigo }}" class="ml-2 inline-flex min-h-10 items-center rounded-lg border border-slate-300 px-4 text-sm dark:text-white">Cancelar</a>
           </div>
+          {% endif %}
         </section>
         {% endif %}
         <p id="cliente-gestion-status" class="mt-3 text-sm text-slate-600 dark:text-slate-300" role="status"></p>
         <div class="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-4 dark:border-slate-700">
           <button type="submit" class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white"><span class="material-icons text-lg" aria-hidden="true">save</span> Guardar cliente</button>
-          <button id="cliente-gestion-cancelar" type="button" class="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-600 dark:text-white">Cancelar</button>
+          <a href="{% url 'ecom:mayoristapp_clientes' %}" class="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-600 dark:text-white">Volver a clientes</a>
         </div>
       </form>
       {% endif %}
@@ -191,9 +212,6 @@
         <p class="text-sm text-slate-700 dark:text-slate-200">
           Cliente activo en sesión: <strong id="cliente-seleccion-label"></strong>
         </p>
-        {% if not reporte_destino and puede_editar_cliente %}
-        <button id="cliente-editar-abrir" type="button" class="mt-3 rounded-lg border border-sky-400 px-4 py-2 text-sm font-semibold text-sky-800 dark:text-sky-200">Editar datos del cliente</button>
-        {% endif %}
         <div class="mt-4 flex flex-wrap gap-3">
           {% if not reporte_destino %}<a href="{% url 'ecom:mayoristapp_hub' %}"
              class="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 transition">
@@ -215,6 +233,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script type="module" src="{% static 'ecom/js/clientes_mayoristapp.js' %}?v=9"></script>
+<script type="module" src="{% static 'ecom/js/clientes_mayoristapp.js' %}?v=10"></script>
 {% endblock %}
-

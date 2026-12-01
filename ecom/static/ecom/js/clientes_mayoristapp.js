@@ -51,6 +51,7 @@ function mostrarPanelSeleccion(label) {
 function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
   const form = document.getElementById("cliente-gestion-form");
   if (!form) return;
+  form.dataset.codigo = root.dataset.codigo || "";
   const api = root.dataset.rapidoUrl;
   const mensaje = document.getElementById("cliente-gestion-status");
   const campo = (name) => form.elements.namedItem(name);
@@ -85,7 +86,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
   const sucursales = document.getElementById("cliente-sucursales");
   const sucursalEditor = document.getElementById("cliente-sucursal-editor");
   const sucursalStatus = document.getElementById("cliente-sucursal-status");
-  const sucursalCampo = (name) => campo(`sucursal${name}`);
+  const sucursalCampo = (name) => root.querySelector(`[name="sucursal${name}"]`);
   let sucursalActual = "";
   let catalogoInicial = null;
   const geoSucursal = async (provinciaId, departamentoId, distritoId = "", zonaId = "") => {
@@ -108,6 +109,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
   const abrirSucursal = async (id = "") => {
     if (!sucursalEditor) return;
     sucursalActual = String(id || "");
+    if (!catalogoInicial) catalogoInicial = await catalogo("inicio");
     ["Calle", "Numero", "Piso"].forEach(n => { sucursalCampo(n).value = ""; });
     cargarOpciones(sucursalCampo("Provincia"), catalogoInicial?.provincia || {});
     cargarOpciones(sucursalCampo("Transporte"), catalogoInicial?.transporte || {});
@@ -130,8 +132,9 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
         await geoSucursal(d.CodProvincia, d.IDDepartamento, d.IDDistrito, d.id_zona);
         sucursalCampo("Transporte").value = String(d.id_transporte || "");
       } else {
-        sucursalCampo("Provincia").value = provincia.value;
-        await geoSucursal(provincia.value, departamento.value, distrito.value);
+        const actual = (await catalogo("obtieneCliente", { codCliente: root.dataset.codigo })).cliente || {};
+        sucursalCampo("Provincia").value = String(actual.CodProvincia || "");
+        await geoSucursal(actual.CodProvincia, actual.IDDepartamento, actual.IDDistrito);
       }
       sucursalEditor.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (e) { sucursalStatus.textContent = e.message; }
@@ -142,19 +145,39 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "No se pudieron cargar los domicilios.");
     const lista = document.getElementById("cliente-sucursales-lista");
+    if (!lista) return;
     lista.replaceChildren();
     (data.domicilios || []).forEach((d) => {
-      const boton = document.createElement("button");
-      boton.type = "button";
-      boton.className = "rounded-lg border border-sky-300 bg-white px-3 py-2 text-left text-sm text-sky-900 dark:bg-slate-900 dark:text-sky-200";
-      boton.textContent = `${d.numero || "Sin código"} · ${d.calle || "Domicilio"}${d.zona ? ` · ${d.zona}` : ""}`;
-      boton.addEventListener("click", () => abrirSucursal(d.id));
-      lista.append(boton);
+      const row = document.createElement("tr");
+      row.className = "border-t border-slate-100 dark:border-slate-700";
+      const values = [d.numero || "—", d.calle || "—", d.zona || "—",
+        (data.transportes || []).find(t => String(t.id) === String(d.id_transporte))?.nombre || "—"];
+      values.forEach(value => {
+        const td = document.createElement("td");
+        td.className = "px-3 py-2";
+        td.textContent = value;
+        row.append(td);
+      });
+      const action = document.createElement("td");
+      action.className = "px-3 py-2";
+      const link = document.createElement("a");
+      link.href = `${window.location.pathname}?vista=sucursal&cliente=${encodeURIComponent(codigo)}&domicilio=${encodeURIComponent(d.id)}`;
+      link.className = "font-semibold text-sky-700 dark:text-sky-300";
+      link.textContent = "Editar";
+      action.append(link);
+      row.append(action);
+      lista.append(row);
     });
-    if (!lista.children.length) lista.textContent = "Este cliente todavía no tiene domicilios de entrega.";
+    if (!lista.children.length) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 5;
+      cell.className = "px-3 py-8 text-center text-slate-500";
+      cell.textContent = "Este cliente todavía no tiene domicilios de entrega.";
+      row.append(cell);
+      lista.append(row);
+    }
   };
-  document.getElementById("cliente-sucursal-nueva")?.addEventListener("click", () => abrirSucursal());
-  document.getElementById("cliente-sucursal-cancelar")?.addEventListener("click", () => sucursalEditor.classList.add("hidden"));
   sucursalEditor?.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
   document.getElementById("cliente-sucursal-guardar")?.addEventListener("click", async (event) => {
     const codigo = form.dataset.codigo;
@@ -181,9 +204,8 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "No se pudo guardar la sucursal.");
-      await cargarSucursales(codigo);
       sucursalStatus.textContent = "Sucursal guardada en la ficha del cliente.";
-      sucursalEditor.classList.add("hidden");
+      window.location.assign(`${window.location.pathname}?vista=sucursales&cliente=${encodeURIComponent(codigo)}`);
     } catch (e) { sucursalStatus.textContent = e.message; }
     finally { event.currentTarget.disabled = false; }
   });
@@ -204,8 +226,6 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       cargarOpciones(provincia, inicial.provincia);
       cargarOpciones(campo("idTransporte"), inicial.transporte);
       document.getElementById("cliente-alta-transporte-wrap")?.classList.toggle("hidden", !!codigo);
-      sucursales?.classList.toggle("hidden", !codigo);
-      sucursalEditor?.classList.add("hidden");
       let actual = {};
       if (codigo) actual = (await catalogo("obtieneCliente", { codCliente: codigo })).cliente || {};
       const valores = {
@@ -219,7 +239,6 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       if (codigo) {
         await cargarDepartamentos(actual.IDDepartamento);
         await cargarDistritos(actual.IDDistrito);
-        await cargarSucursales(codigo);
       } else {
         cargarOpciones(departamento, {});
         cargarOpciones(distrito, {});
@@ -228,13 +247,11 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       mensaje.textContent = codigo ? "Editá los datos y guardá los cambios." : "Completá los datos para crear el cliente.";
     } catch (error) { mensaje.textContent = error.message; }
   };
-  document.getElementById("cliente-nuevo-abrir")?.addEventListener("click", () => mostrar().catch((e) => { mensaje.textContent = e.message; }));
-  document.getElementById("cliente-editar-abrir")?.addEventListener("click", () => mostrar(root.dataset.codigo).catch((e) => { mensaje.textContent = e.message; }));
-  document.getElementById("cliente-gestion-cancelar")?.addEventListener("click", () => {
-    form.classList.add("hidden");
-    root.dataset.creando = "";
-    document.getElementById("cliente-seleccion-panel")?.classList.toggle("hidden", !root.dataset.codigo);
+  if (root.dataset.vista === "cliente") mostrar(root.dataset.codigo).catch(e => { mensaje.textContent = e.message; });
+  if (root.dataset.vista === "sucursales") cargarSucursales(root.dataset.codigo).catch(e => {
+    document.getElementById("cliente-sucursales-status").textContent = e.message;
   });
+  if (root.dataset.vista === "sucursal") abrirSucursal(root.dataset.domicilio).catch(e => { sucursalStatus.textContent = e.message; });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!form.reportValidity()) return;
@@ -266,7 +283,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       mostrarPanelSeleccion(`${data.nombreCliente || campo("nombreCliente").value} (#${id})`);
       mensaje.textContent = "Cliente guardado.";
       form.classList.add("hidden");
-      window.location.reload();
+      window.location.assign(`${window.location.pathname}?cliente=${encodeURIComponent(id)}`);
     } catch (error) { mensaje.textContent = error.message; }
     finally { boton.disabled = false; }
   });
@@ -302,13 +319,12 @@ async function init() {
 
   const buscarUrl = root.getAttribute("data-buscar-url");
   const seleccionarUrl = root.getAttribute("data-seleccionar-url");
-  const statusEl = document.getElementById("clientes-status");
+  const statusEl = document.getElementById("clientes-status") || { textContent: "" };
   const input = document.getElementById("ecom_cliente_search");
   const dropdown = document.getElementById("ecom_cliente_dropdown");
   const predictiveUrl = root.getAttribute("data-predictive-url");
-  if (!buscarUrl || !seleccionarUrl || !input || !dropdown || !predictiveUrl) return;
-
   iniciarGestionClientes(root, seleccionarUrl, statusEl);
+  if (!buscarUrl || !seleccionarUrl || !input || !dropdown || !predictiveUrl) return;
   root.addEventListener("click", async (event) => {
     const editar = event.target.closest("[data-cliente-editar]");
     const elegir = editar || event.target.closest("[data-cliente-seleccionar]");
@@ -399,4 +415,3 @@ if (document.readyState === "loading") {
     if (statusEl) statusEl.textContent = "No se pudo inicializar la búsqueda de clientes.";
   });
 }
-
