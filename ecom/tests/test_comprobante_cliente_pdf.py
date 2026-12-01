@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from ecom.mayoristapp_listado_urls import mayoristapp_listado_urlpatterns
+from ecom.mayoristapp_listado_views import ComprobanteClientePDFView
 from ecom.services.comprobante_cliente_pdf import (
     generar_pdf_comprobante_cliente,
     obtener_comprobante_cliente,
@@ -27,6 +29,10 @@ class _Cursor:
 
 
 class ComprobanteClientePDFTests(SimpleTestCase):
+    def test_ruta_individual_precede_ruta_generica(self):
+        patterns = mayoristapp_listado_urlpatterns()
+        self.assertIs(patterns[1].callback.view_class, ComprobanteClientePDFView)
+
     def test_busca_por_cliente_tipo_y_numero(self):
         cursor = _Cursor({"CodigoMovimiento": 123, "Fecha": "2026-12-01"})
 
