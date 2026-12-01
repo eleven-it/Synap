@@ -44,4 +44,5 @@ class TestCarteraSaldos(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/csv", response["Content-Type"])
         self.assertIn("2354,25", response.content.decode("utf-8"))
+        self.assertIn("TOTAL GENERAL", response.content.decode("utf-8"))
 
