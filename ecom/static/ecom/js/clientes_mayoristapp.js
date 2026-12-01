@@ -82,7 +82,31 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
   provincia.addEventListener("change", () => cargarDepartamentos().catch((e) => { mensaje.textContent = e.message; }));
   departamento.addEventListener("change", () => cargarDistritos().catch((e) => { mensaje.textContent = e.message; }));
   const identidad = ["nombreCliente", "tipoDocCliente", "documentoCliente", "ivaCliente", "tipoCliente"];
+  const domicilioTransporte = document.getElementById("cliente-gestion-domicilio");
+  const domicilioWrap = document.getElementById("cliente-gestion-domicilio-wrap");
+  let transporteOriginal = "";
+  const cargarDomiciliosTransporte = async (codigo) => {
+    if (!domicilioTransporte) return;
+    const response = await fetch(`${root.dataset.transporteUrl}?codigo=${encodeURIComponent(codigo)}`, { credentials: "same-origin" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "No se pudieron cargar los domicilios.");
+    domicilioTransporte.replaceChildren();
+    (data.domicilios || []).forEach((domicilio) => {
+      const option = new Option(`${domicilio.calle || "Domicilio"} ${domicilio.numero || ""}`.trim(), domicilio.id);
+      option.dataset.transporte = domicilio.id_transporte == null ? "" : String(domicilio.id_transporte);
+      domicilioTransporte.add(option);
+    });
+    const elegir = () => {
+      transporteOriginal = domicilioTransporte.selectedOptions[0]?.dataset.transporte || "";
+      campo("idTransporte").value = transporteOriginal;
+    };
+    domicilioTransporte.onchange = elegir;
+    domicilioWrap?.classList.toggle("hidden", !domicilioTransporte.options.length);
+    elegir();
+  };
   const mostrar = async (codigo = "") => {
+    root.dataset.creando = codigo ? "" : "1";
+    document.getElementById("cliente-seleccion-panel")?.classList.toggle("hidden", !codigo);
     form.reset();
     form.dataset.codigo = codigo;
     document.getElementById("cliente-gestion-titulo").textContent = codigo ? `Editar cliente #${codigo}` : "Nuevo cliente";
@@ -95,7 +119,8 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       cargarOpciones(campo("tipoCliente"), inicial.tipoCliente);
       cargarOpciones(provincia, inicial.provincia);
       cargarOpciones(campo("idTransporte"), inicial.transporte);
-      campo("idTransporte").disabled = !!codigo;
+      campo("idTransporte").disabled = !!codigo && !domicilioTransporte;
+      domicilioWrap?.classList.add("hidden");
       let actual = {};
       if (codigo) actual = (await catalogo("obtieneCliente", { codCliente: codigo })).cliente || {};
       const valores = {
@@ -109,6 +134,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       if (codigo) {
         await cargarDepartamentos(actual.IDDepartamento);
         await cargarDistritos(actual.IDDistrito);
+        await cargarDomiciliosTransporte(codigo);
       } else {
         cargarOpciones(departamento, {});
         cargarOpciones(distrito, {});
@@ -119,7 +145,11 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
   };
   document.getElementById("cliente-nuevo-abrir")?.addEventListener("click", () => mostrar().catch((e) => { mensaje.textContent = e.message; }));
   document.getElementById("cliente-editar-abrir")?.addEventListener("click", () => mostrar(root.dataset.codigo).catch((e) => { mensaje.textContent = e.message; }));
-  document.getElementById("cliente-gestion-cancelar")?.addEventListener("click", () => form.classList.add("hidden"));
+  document.getElementById("cliente-gestion-cancelar")?.addEventListener("click", () => {
+    form.classList.add("hidden");
+    root.dataset.creando = "";
+    document.getElementById("cliente-seleccion-panel")?.classList.toggle("hidden", !root.dataset.codigo);
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!form.reportValidity()) return;
@@ -131,6 +161,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       data[data.tipoDocCliente === "DNI" ? "nroDocCliente" : "nroCuitCliente"] = data.documentoCliente;
     }
     delete data.documentoCliente;
+    if (codigo) delete data.idTransporte;
     const boton = form.querySelector('button[type="submit"]');
     boton.disabled = true;
     mensaje.textContent = "Guardando cliente…";
@@ -143,58 +174,27 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       const resultado = await response.json();
       if (!response.ok) throw new Error(resultado.detail || resultado.cartel || "No se pudo guardar el cliente.");
       const id = resultado.codigo || codigo;
+      if (codigo && domicilioTransporte?.value && campo("idTransporte").value &&
+          campo("idTransporte").value !== transporteOriginal) {
+        const transportResponse = await fetch(root.dataset.transporteUrl, {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") },
+          body: JSON.stringify({ codigo, id_domicilio: domicilioTransporte.value,
+                                 id_transporte: campo("idTransporte").value }),
+        });
+        const transportResult = await transportResponse.json();
+        if (!transportResponse.ok) throw new Error(transportResult.detail || "El cliente se guardó, pero no se pudo guardar el transporte.");
+      }
       await seleccionarCliente(seleccionarUrl, id, statusEl);
       root.dataset.codigo = String(id);
+      root.dataset.creando = "";
       mostrarPanelSeleccion(`${data.nombreCliente || campo("nombreCliente").value} (#${id})`);
-      cargarTransporte(root, id);
       mensaje.textContent = "Cliente guardado.";
       form.classList.add("hidden");
       window.location.reload();
     } catch (error) { mensaje.textContent = error.message; }
     finally { boton.disabled = false; }
   });
-}
-
-async function cargarTransporte(root, codigo) {
-  const panel = document.getElementById("cliente-transporte-panel");
-  const url = root.getAttribute("data-transporte-url");
-  if (!panel || !url || !codigo) return;
-  const domicilio = document.getElementById("cliente-transporte-domicilio");
-  const transporte = document.getElementById("cliente-transporte-elegido");
-  const status = document.getElementById("cliente-transporte-status");
-  panel.dataset.codigo = String(codigo);
-  status.textContent = "Cargando domicilios y transportes…";
-  try {
-    const r = await fetch(`${url}?codigo=${encodeURIComponent(codigo)}`, { credentials: "same-origin" });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.detail || "No se pudo cargar el transporte.");
-    domicilio.replaceChildren();
-    transporte.replaceChildren();
-    (data.domicilios || []).forEach((d) => {
-      const option = document.createElement("option");
-      option.value = String(d.id);
-      option.textContent = `${d.calle || "Domicilio"} ${d.numero || ""}`.trim();
-      option.dataset.transporte = d.id_transporte == null ? "" : String(d.id_transporte);
-      domicilio.append(option);
-    });
-    (data.transportes || []).forEach((t) => {
-      const option = document.createElement("option");
-      option.value = String(t.id);
-      option.textContent = t.nombre || String(t.id);
-      transporte.append(option);
-    });
-    const actualizarElegido = () => {
-      const elegido = domicilio.selectedOptions[0]?.dataset.transporte || "";
-      transporte.value = elegido;
-      if (!transporte.value) transporte.selectedIndex = -1;
-    };
-    domicilio.onchange = actualizarElegido;
-    actualizarElegido();
-    panel.classList.remove("hidden");
-    status.textContent = domicilio.options.length ? "Seleccioná un domicilio y su transporte." : "Este cliente no tiene domicilios activos.";
-  } catch (error) {
-    status.textContent = error.message || "No se pudo cargar el transporte.";
-  }
 }
 
 async function cargarClienteSesion(root, statusEl) {
@@ -214,9 +214,8 @@ async function cargarClienteSesion(root, statusEl) {
     if (cod == null) return;
     root.dataset.codigo = String(cod);
     const label = clienteLabel(lista);
-    mostrarPanelSeleccion(label);
+    if (!root.dataset.creando) mostrarPanelSeleccion(label);
     statusEl.textContent = "Cliente activo en sesión.";
-    cargarTransporte(root, cod);
   } catch {
     /* sin cliente previo */
   }
@@ -234,7 +233,6 @@ async function init() {
   const predictiveUrl = root.getAttribute("data-predictive-url");
   if (!buscarUrl || !seleccionarUrl || !input || !dropdown || !predictiveUrl) return;
 
-  const guardarTransporte = document.getElementById("cliente-transporte-guardar");
   iniciarGestionClientes(root, seleccionarUrl, statusEl);
   root.addEventListener("click", async (event) => {
     const editar = event.target.closest("[data-cliente-editar]");
@@ -247,38 +245,16 @@ async function init() {
       if (!ok) return;
       root.dataset.codigo = String(codigo);
       mostrarPanelSeleccion(`${elegir.dataset.clienteNombre} (#${codigo})`);
-      cargarTransporte(root, codigo);
       if (editar) document.getElementById("cliente-editar-abrir")?.click();
+      else {
+        const url = new URL(window.location.href);
+        url.searchParams.set("cliente", String(codigo));
+        url.searchParams.delete("pagina");
+        url.searchParams.delete("q");
+        window.location.assign(url.pathname + url.search);
+      }
     } finally { elegir.disabled = false; }
   });
-  if (guardarTransporte) guardarTransporte.addEventListener("click", async () => {
-    const panel = document.getElementById("cliente-transporte-panel");
-    const domicilio = document.getElementById("cliente-transporte-domicilio");
-    const transporte = document.getElementById("cliente-transporte-elegido");
-    const status = document.getElementById("cliente-transporte-status");
-    if (!panel?.dataset.codigo || !domicilio.value || !transporte.value) {
-      status.textContent = "Elegí un domicilio y un transporte.";
-      return;
-    }
-    guardarTransporte.disabled = true;
-    status.textContent = "Guardando transporte…";
-    try {
-      const r = await fetch(root.getAttribute("data-transporte-url"), {
-        method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") },
-        body: JSON.stringify({ codigo: panel.dataset.codigo, id_domicilio: domicilio.value, id_transporte: transporte.value }),
-      });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.detail || "No se pudo guardar el transporte.");
-      await cargarTransporte(root, panel.dataset.codigo);
-      status.textContent = "Transporte guardado en la ficha del cliente.";
-    } catch (error) {
-      status.textContent = error.message || "No se pudo guardar el transporte.";
-    } finally {
-      guardarTransporte.disabled = false;
-    }
-  });
-
   const { initPredictiveInput, fetchClientesMayoristapp } = await import(predictiveUrl);
   let selecting = false;
   const search = fetchClientesMayoristapp(buscarUrl, 15);
@@ -307,18 +283,21 @@ async function init() {
       selecting = true;
       input.disabled = true;
       document.getElementById("cliente-gestion-form")?.classList.add("hidden");
-      const transportePanel = document.getElementById("cliente-transporte-panel");
-      if (transportePanel) { transportePanel.classList.add("hidden"); transportePanel.dataset.codigo = ""; }
       try {
         const ok = await seleccionarCliente(seleccionarUrl, item.value, statusEl);
         if (!ok) return;
         mostrarPanelSeleccion(item.label);
         root.dataset.codigo = String(item.value);
-        cargarTransporte(root, item.value);
         const reporteUrl = root.getAttribute("data-reporte-url");
         if (reporteUrl) {
           statusEl.textContent = "Cargando reporte…";
           window.location.assign(reporteUrl);
+        } else {
+          const url = new URL(window.location.href);
+          url.searchParams.set("cliente", String(item.value));
+          url.searchParams.delete("pagina");
+          url.searchParams.delete("q");
+          window.location.assign(url.pathname + url.search);
         }
       } finally {
         selecting = false;

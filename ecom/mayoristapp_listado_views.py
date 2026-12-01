@@ -215,15 +215,13 @@ class ClientesMayoristappView(MayoristappWebSessionMixin, TemplateView):
         if not es_cliente and type(self) is ClientesMayoristappView:
             base = str(sess_user.get("base_empresa") or "").strip()
             cartera = listar_saldos_clientes(base, sess_user)
-            buscar = str(self.request.GET.get("q") or "").strip()
-            if buscar:
-                needle = buscar.casefold()
-                cartera = [fila for fila in cartera if needle in fila["nombre"].casefold()
-                           or needle in str(fila["codigo"]) or needle in fila["cuit"].casefold()]
+            codigo = str(self.request.GET.get("cliente") or "").strip()
+            if codigo.isdecimal():
+                cartera = [fila for fila in cartera if str(fila["codigo"]) == codigo]
             context["clientes_cartera_pagina"] = Paginator(cartera, 50).get_page(
                 self.request.GET.get("pagina") or 1
             )
-            context["clientes_cartera_buscar"] = buscar
+            context["clientes_cartera_codigo"] = codigo if codigo.isdecimal() else ""
             context["clientes_cartera_total"] = len(cartera)
         return context
 
