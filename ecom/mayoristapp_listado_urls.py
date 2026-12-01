@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.urls import path
 
 from ecom.mayoristapp_listado_config import MAYORISTAPP_LISTADOS, PORTAL_CLIENTE_LISTADOS
-from ecom.mayoristapp_listado_views import CarteraReportePDFView, CobranzasCarteraMayoristappView, ClientesMayoristappView, SaldosClientesMayoristappView, listado_view_factory
+from ecom.mayoristapp_listado_views import CarteraReportePDFView, ComprobanteClientePDFView, CobranzasCarteraMayoristappView, ClientesMayoristappView, SaldosClientesMayoristappView, listado_view_factory
 
 
 def mayoristapp_listado_urlpatterns():
@@ -13,6 +13,7 @@ def mayoristapp_listado_urlpatterns():
     patterns = [
         path("mayoristapp/cartera/saldos/", SaldosClientesMayoristappView.as_view(), name="mayoristapp_saldos_clientes"),
         path("mayoristapp/portal/<slug:slug>/pdf/", CarteraReportePDFView.as_view(), name="mayoristapp_cartera_pdf"),
+        path("mayoristapp/portal/comprobante/pdf/", ComprobanteClientePDFView.as_view(), name="mayoristapp_comprobante_cliente_pdf"),
         path(
             "mayoristapp/cobranzas-cartera/",
             CobranzasCarteraMayoristappView.as_view(),
@@ -43,3 +44,4 @@ def mayoristapp_listado_urlpatterns():
             )
         )
     return patterns
+
