@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import csv
 import re
+from datetime import timedelta
 from decimal import Decimal
 
 from django.http import Http404, HttpResponse, HttpResponseForbidden
@@ -14,6 +15,7 @@ from django.core.paginator import Paginator
 from django.urls import reverse
 from django.views import View
 from django.views.generic import TemplateView
+from django.utils import timezone
 from core.mysql_pool import mysql_cursor
 from core.report_pdf import get_empresa_para_reporte
 
@@ -201,6 +203,23 @@ class ClientesMayoristappView(MayoristappWebSessionMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         sess_user = self.request.session.get("user") or {}
         es_cliente = str(sess_user.get("tipousuario") or "").strip().lower() == "cliente"
+        vista = "lista"
+        codigo = ""
+        if type(self) is ClientesMayoristappView:
+            vista = str(self.request.GET.get("vista") or "lista").strip().lower()
+            if vista not in ("lista", "cliente", "sucursales", "sucursal"):
+                raise Http404("Pantalla de clientes no disponible.")
+            codigo = str(self.request.GET.get("cliente") or "").strip()
+            if vista in ("sucursales", "sucursal") and not codigo.isdecimal():
+                raise Http404("Seleccioná un cliente de la cartera.")
+            if codigo and not codigo.isdecimal():
+                raise Http404("Cliente inválido.")
+            if codigo and not cliente_accesible_por_sesion(
+                str(sess_user.get("base_empresa") or ""), int(codigo), sess_user, solo_cartera=True
+            ):
+                raise Http404("Cliente fuera de tu cartera.")
+            if vista != "lista" and es_cliente:
+                raise Http404("Pantalla no disponible.")
         context.update(
             {
                 "page_title": "Listado de clientes",
@@ -213,9 +232,22 @@ class ClientesMayoristappView(MayoristappWebSessionMixin, TemplateView):
                 "puede_editar_cliente": not es_cliente and (_user_has_perm(self.request, "clientes.editar") or _user_has_perm(self.request, "ecom.clientes.editar")),
                 "puede_editar_identidad_cliente": str(sess_user.get("permiso_alta_cliente") or "").strip().lower() in ("si", "sí", "1", "true"),
                 "puede_editar_transporte": not es_cliente,
+                "clientes_vista": vista,
+                "cliente_edit_codigo": codigo,
+                "cliente_domicilio_editar": str(self.request.GET.get("domicilio") or "").strip(),
             }
         )
-        if not es_cliente and type(self) is ClientesMayoristappView:
+        if vista == "cliente" and not codigo and not context["puede_crear_cliente"]:
+            raise Http404("Sin permiso para crear clientes.")
+        if vista == "cliente" and codigo and not context["puede_editar_cliente"]:
+            raise Http404("Sin permiso para editar clientes.")
+        if vista in ("sucursales", "sucursal") and not context["puede_editar_cliente"]:
+            raise Http404("Sin permiso para gestionar sucursales.")
+        if vista == "cliente":
+            context["page_title"] = f"Editar cliente #{codigo}" if codigo else "Nuevo cliente"
+        elif vista in ("sucursales", "sucursal"):
+            context["page_title"] = f"Sucursales del cliente #{codigo}"
+        if not es_cliente and type(self) is ClientesMayoristappView and vista == "lista":
             base = str(sess_user.get("base_empresa") or "").strip()
             cartera = listar_saldos_clientes(base, sess_user)
             codigo = str(self.request.GET.get("cliente") or "").strip()
@@ -386,6 +418,10 @@ class ComprobantesCarteraView(MayoristappWebSessionMixin, TemplateView):
         sess = self.request.session.get("user") or {}
         filtros = {key: str(self.request.GET.get(key) or "").strip() for key in
                    ("tipo", "desde", "hasta", "cliente", "numero")}
+        if "desde" not in self.request.GET and "hasta" not in self.request.GET:
+            hoy = timezone.localdate()
+            filtros["desde"] = (hoy - timedelta(days=92)).isoformat()
+            filtros["hasta"] = hoy.isoformat()
         pagina_raw = str(self.request.GET.get("pagina") or "1")
         pagina = max(1, min(int(pagina_raw), 1000)) if pagina_raw.isdecimal() else 1
         try:
@@ -466,4 +502,3 @@ def listado_view_factory(slug: str, portal: bool = False):
         (ListadoMayoristappView,),
         {"listado_slug": slug},
     )
-

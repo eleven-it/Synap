@@ -72,7 +72,7 @@ def listar_comprobantes_cartera(base: str, sesion: dict, filtros: dict, pagina: 
             neto = "CASE WHEN cc.TipoComprobante = 'REC' THEN 0 ELSE COALESCE(cc.SubTotalDesc, 0) END"
             iva = "CASE WHEN cc.TipoComprobante = 'REC' THEN 0 ELSE COALESCE(cc.IVA1, 0) + COALESCE(cc.IVA2, 0) END"
             total = "CASE WHEN cc.TipoComprobante = 'REC' THEN COALESCE(cc.ImporteCobro, 0) " \
-                    "WHEN cc.TipoComprobante LIKE 'NC%' THEN COALESCE(NULLIF(cc.ImporteVenta, 0), cc.ImporteCobro, 0) " \
+                    "WHEN LEFT(cc.TipoComprobante, 2) = 'NC' THEN COALESCE(NULLIF(cc.ImporteVenta, 0), cc.ImporteCobro, 0) " \
                     "ELSE COALESCE(cc.ImporteVenta, 0) END"
         partes.append(f"""
             SELECT '{origen}' AS origen, {tabla}.CodigoMovimiento AS referencia,
@@ -116,4 +116,3 @@ def obtener_referencia_comprobante(base: str, origen: str, referencia: int):
             [referencia, *tipos],
         )
         return cursor.fetchone()
-

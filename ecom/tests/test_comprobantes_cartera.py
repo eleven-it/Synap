@@ -1,9 +1,11 @@
 """Alcance y filtros del listado unificado de comprobantes."""
 
 from unittest.mock import patch
+from datetime import date
 
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
 
+from ecom.mayoristapp_listado_views import ComprobantesCarteraView
 from ecom.services.comprobantes_cartera import listar_comprobantes_cartera, obtener_referencia_comprobante
 
 
@@ -23,6 +25,9 @@ class ComprobantesCarteraTests(SimpleTestCase):
         sql, params = cursor.execute.call_args.args
         self.assertIn("FROM comp_ped AS cp", sql)
         self.assertIn("FROM cuentacliente AS cc", sql)
+        self.assertIn("LEFT(cc.TipoComprobante, 2) = 'NC'", sql)
+        self.assertNotIn("NC%", sql)
+        sql % tuple(params)  # MySQLdb aplica este formato aun dentro de literales SQL.
         self.assertEqual(sql.count("AND cliente.Codigo = %s"), 2)
         self.assertEqual(params.count(833), 2)
         self.assertIn("NDA", params)
@@ -45,3 +50,14 @@ class ComprobantesCarteraTests(SimpleTestCase):
         self.assertIsNone(obtener_referencia_comprobante("bestsox", "usuarios", 1))
         mysql.assert_not_called()
 
+    @patch("ecom.mayoristapp_listado_views.timezone.localdate", return_value=date(2026, 12, 1))
+    @patch("ecom.mayoristapp_listado_views.listar_comprobantes_cartera", return_value=([], False))
+    def test_intervalo_inicial_cubre_tres_meses(self, listar, _fecha):
+        vista = ComprobantesCarteraView()
+        vista.request = RequestFactory().get("/ecom/mayoristapp/comprobantes/")
+        vista.request.session = {"user": {"base_empresa": "bestsox"}}
+        contexto = vista.get_context_data()
+        filtros = listar.call_args.args[2]
+        self.assertEqual(filtros["hasta"], "2026-12-01")
+        self.assertLessEqual(date.fromisoformat(filtros["desde"]), date(2026, 9, 1))
+        self.assertEqual(contexto["filtros"], filtros)
