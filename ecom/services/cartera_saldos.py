@@ -24,8 +24,7 @@ def listar_saldos_clientes(base_empresa: str, sess_user: dict[str, Any]) -> list
                cliente.CodViajante, COALESCE(v.Nombre, '') AS vendedor
         FROM cliente AS cliente
         LEFT JOIN viajantes AS v ON v.CodViajante = cliente.CodViajante
-        WHERE cliente.Codigo <> 1
-          AND COALESCE(cliente.Estado, 'Activo') = 'Activo'
+        WHERE COALESCE(cliente.Estado, 'Activo') = 'Activo'
           {filtro_cartera}
         ORDER BY cliente.nombre_cliente, cliente.Codigo
     """
