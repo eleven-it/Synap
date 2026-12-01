@@ -10,6 +10,21 @@ from ecom.services.cliente_domicilio_relay import alta_domicilio_relay, edita_do
 
 
 class DomiciliosVendedorTests(SimpleTestCase):
+    @patch("ecom.cliente_relay_views.leer_idcliente_mayoristapp", return_value=833)
+    @patch("ecom.cliente_relay_views.resolver_viajante_operativo", return_value=7)
+    @patch("ecom.cliente_relay_views.construir_payload_cliente_seleccionado")
+    def test_refrescar_sucursales_conserva_carrito(self, construir, _viajante, _id):
+        class Sesion(dict):
+            modified = False
+
+        construir.return_value = ({"Codigo": 833}, {}, [{"Calle": "Sucursal 1"}], "No")
+        req = MagicMock()
+        req.session = Sesion({"mayoristapp": {"idcliente": 833}, "jcart": {"articulos": [1]}})
+        ClienteDomicilioRelayAPIView._refrescar_sesion(req, "bestsox", 833, {})
+        self.assertEqual(req.session["jcart"], {"articulos": [1]})
+        self.assertEqual(req.session["mayoristapp"]["domicilios_cliente"][0]["Calle"], "Sucursal 1")
+        self.assertTrue(req.session.modified)
+
     def test_alta_guarda_codigo_zona_y_transporte_en_mismo_domicilio(self):
         pool = MagicMock()
         cursor = pool.get_connection.return_value.__enter__.return_value.cursor.return_value
