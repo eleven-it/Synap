@@ -14,8 +14,10 @@ def consultar_transportes_cliente(base_empresa: str, codigo_cliente: int) -> dic
         transportes = list(cursor.fetchall() or [])
         cursor.execute(
             "SELECT cm.id_cliente_domicilio AS id, cm.Calle AS calle, "
-            "cm.NroCalle AS numero, cm.id_transporte AS id_transporte "
+            "cm.NroCalle AS numero, cm.id_transporte AS id_transporte, "
+            "COALESCE(z.nombre_zona, '') AS zona "
             "FROM cliente_domicilio cm "
+            "LEFT JOIN erp_zona z ON z.id_zona = cm.id_zona "
             "WHERE cm.id_cliente = %s AND cm.anulado = 'No' "
             "ORDER BY cm.id_cliente_domicilio",
             [codigo_cliente],
@@ -49,3 +51,4 @@ def fijar_transporte_cliente(
             return actualizado
         finally:
             cursor.close()
+
