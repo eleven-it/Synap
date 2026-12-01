@@ -2087,6 +2087,7 @@ function pedidoMasivoCore() {
     },
     cerrarCatalogoMasivo() {
       this.catalogoMasivoAbierto = false;
+      this._limpiarSeleccionArticulos();
       this.cerrarPanelArt();
     },
     async cambiarVistaCatalogoMasivo(vista) {
