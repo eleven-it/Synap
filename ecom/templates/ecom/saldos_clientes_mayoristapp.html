@@ -19,7 +19,11 @@
       <button class="rounded-lg bg-sky-700 px-4 py-2 font-semibold text-white hover:bg-sky-800" type="submit">Buscar</button>
       <a href="?q={{ buscar|urlencode }}&amp;formato=csv" class="rounded-lg border border-sky-700 px-4 py-2 font-semibold text-sky-700 dark:text-sky-300">Descargar CSV</a>
     </form>
-    <p class="mt-4 text-sm font-medium text-slate-700 dark:text-slate-200">{{ cantidad }} clientes · Saldo total: $ {{ saldo_total|floatformat:2 }}</p>
+    <div class="mt-5 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-800 dark:bg-sky-950/40">
+      <div><p class="text-xs font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">Saldo total de la cartera{% if buscar %} filtrada{% endif %}</p>
+        <p class="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">$ {{ saldo_total|floatformat:'2g' }}</p></div>
+      <p class="text-sm font-medium text-slate-600 dark:text-slate-300">{{ cantidad }} clientes</p>
+    </div>
     <div class="mt-4 overflow-x-auto">
       <table class="w-full min-w-[650px] border-collapse text-left text-sm text-slate-800 dark:text-slate-100">
         <thead class="bg-slate-100 text-xs uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -27,11 +31,16 @@
         </thead>
         <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
           {% for fila in filas %}
-          <tr><td class="px-3 py-2">{{ fila.codigo }}</td><td class="px-3 py-2 font-medium">{{ fila.nombre }}</td><td class="px-3 py-2">{{ fila.cuit }}</td><td class="px-3 py-2">{{ fila.vendedor }}</td><td class="px-3 py-2 text-right tabular-nums">$ {{ fila.saldo|floatformat:2 }}</td></tr>
+          <tr><td class="px-3 py-2">{{ fila.codigo }}</td><td class="px-3 py-2 font-medium">{{ fila.nombre }}</td><td class="px-3 py-2">{{ fila.cuit }}</td><td class="px-3 py-2">{{ fila.vendedor }}</td><td class="px-3 py-2 text-right tabular-nums">$ {{ fila.saldo|floatformat:'2g' }}</td></tr>
           {% empty %}<tr><td colspan="5" class="px-3 py-8 text-center text-slate-500">No se encontraron clientes.</td></tr>{% endfor %}
         </tbody>
+        <tfoot class="border-t-2 border-sky-700 bg-sky-50 font-bold text-slate-900 dark:bg-sky-950/40 dark:text-white">
+          <tr><td colspan="4" class="px-3 py-3">Total general · {{ cantidad }} clientes{% if buscar %} del filtro{% endif %}</td>
+            <td class="px-3 py-3 text-right tabular-nums">$ {{ saldo_total|floatformat:'2g' }}</td></tr>
+        </tfoot>
       </table>
     </div>
   </div>
 </section>
 {% endblock %}
+
