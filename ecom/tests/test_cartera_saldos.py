@@ -20,6 +20,8 @@ class TestCarteraSaldos(SimpleTestCase):
         self.assertEqual(filas[0]["saldo"], Decimal("2354.25"))
         sql, params = cursor.execute.call_args.args
         self.assertIn("cliente.CodViajante IN (%s,%s)", sql)
+        self.assertIn("ORDER BY cliente.nombre_cliente, cliente.Codigo", sql)
+        self.assertNotIn("ORDER BY c.nombre_cliente", sql)
         self.assertEqual(params, [7, 8])
 
     @patch("ecom.services.cartera_saldos.mysql_cursor")
@@ -42,3 +44,4 @@ class TestCarteraSaldos(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/csv", response["Content-Type"])
         self.assertIn("2354,25", response.content.decode("utf-8"))
+
