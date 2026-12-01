@@ -374,7 +374,7 @@ function pedidoMasivoCore() {
     },
     get puedeConfirmar() {
       return Boolean(this.draftId && this.matrizEditable && !this.guardadosPendientes
-        && (this.modoSimple || this.sucursalesVisibles.length));
+        && (this.modoSimple || (this.sucursalesVisibles.length && !this.sucursalesConCargaOcultas.length)));
     },
     get puedeToggleCatalogo() {
       return Boolean(this.matrizEditable && this.idCliente && this.draftId);
@@ -391,6 +391,12 @@ function pedidoMasivoCore() {
         (s) => !this.sucursalesOcultas[String(s.id_cliente_domicilio)],
       );
     },
+    get sucursalesConCargaOcultas() {
+      if (this.modoSimple) return [];
+      return (this.sucursales || []).filter((s) =>
+        this.sucursalesOcultas[String(s.id_cliente_domicilio)]
+        && this.sucursalTieneCantidad(s.id_cliente_domicilio));
+    },
     sucursalTieneCantidad(idDom) {
       const suffix = ':' + String(idDom);
       return Object.entries(this.celdas || {}).some(
@@ -404,10 +410,6 @@ function pedidoMasivoCore() {
         return false;
       }
       const key = String(idDom);
-      if (!visible && this.sucursalTieneCantidad(idDom)) {
-        this.mostrarAviso('Esta sucursal tiene cantidades. Quitalas antes de ocultarla.', 'warning');
-        return false;
-      }
       const next = { ...this.sucursalesOcultas };
       if (visible) delete next[key];
       else next[key] = true;
@@ -419,12 +421,14 @@ function pedidoMasivoCore() {
       this.sucursalesOcultas = {};
       this._sincronizarColumnasVisibles();
     },
-    deseleccionarSucursalesSinCarga() {
-      if (this.modoSimple || this.guardadosPendientes) return false;
+    deseleccionarTodasSucursales() {
+      if (this.modoSimple) return false;
+      if (this.guardadosPendientes) {
+        this.mostrarAviso('Esperá a que terminen de guardarse las cantidades.', 'warning');
+        return false;
+      }
       this.sucursalesOcultas = Object.fromEntries(
-        (this.sucursales || [])
-          .filter((s) => !this.sucursalTieneCantidad(s.id_cliente_domicilio))
-          .map((s) => [String(s.id_cliente_domicilio), true]),
+        (this.sucursales || []).map((s) => [String(s.id_cliente_domicilio), true]),
       );
       this._sincronizarColumnasVisibles();
       return true;
@@ -1134,14 +1138,6 @@ function pedidoMasivoCore() {
           : null,
       }));
       this.celdas = m.celdas || {};
-      const ocultasConCarga = Object.keys(this.sucursalesOcultas).filter(
-        (idDom) => this.sucursalTieneCantidad(idDom),
-      );
-      if (ocultasConCarga.length) {
-        const next = { ...this.sucursalesOcultas };
-        for (const idDom of ocultasConCarga) delete next[idDom];
-        this.sucursalesOcultas = next;
-      }
       this.celdasInvalidas = {};
       // Descuentos por fila (REQ-MAS-08/09): mapa id_articulo → % renglón efectivo.
       this.descuentosFila = m.descuentos_fila || {};
@@ -2083,6 +2079,7 @@ function pedidoMasivoCore() {
     async abrirCatalogoMasivo() {
       if (this.modoSimple || !this.draftId || !this.matrizEditable) return;
       this.catalogoMasivoAbierto = true;
+      if (!this.facetasCatalogo.marcas.length) await this.cargarFacetasCatalogo();
       if (!this.articulosBusqueda.length) await this.listarTodosArticulos();
     },
     cerrarCatalogoMasivo() {
@@ -2096,6 +2093,25 @@ function pedidoMasivoCore() {
       this.catalogoMasivoAbierto = true;
       this.paginaGaleriaSimple = 1;
       await this._fetchArticulos({ q: this.qArt.trim(), todos: true, tam: 24 });
+    },
+    async cargarFacetasCatalogo() {
+      if (!this.idCliente || !this.urls.articulos) return;
+      try {
+        const url = `${this.urls.articulos}?id_cliente=${encodeURIComponent(this.idCliente)}&facetas=1`
+          + this.parametroDomicilioCatalogo();
+        const data = await this.getJson(url);
+        if (data.ok) this.facetasCatalogo = {
+          marcas: data.marcas || [], rubros: data.rubros || [], subrubros: data.subrubros || [],
+        };
+      } catch { this.mostrarAviso('No se pudieron cargar las marcas.', 'warning'); }
+    },
+    async listarCatalogoCompleto() {
+      if (!this.idCliente || !this.urls.articulos) return;
+      this.qArt = '';
+      this.paginaGaleriaSimple = 1;
+      this.vistaCatalogoSimple = 'lista';
+      this.hayMasGaleriaSimple = false;
+      await this._fetchArticulos({ q: '', todos: true, tam: 5000 });
     },
     /** Espacio: marca/desmarca el ítem resaltado del dropdown. */
     onSpaceArt() {
@@ -2650,7 +2666,7 @@ function pedidoMasivoCore() {
       this.qArt = '';
       this.paginaGaleriaSimple = 1;
       await this._fetchArticulos({ q: '', todos: true,
-        tam: this.modoSimple && this.vistaCatalogoSimple !== 'galeria' ? 5000 : 24 });
+        tam: this.catalogoMasivoAbierto || (this.modoSimple && this.vistaCatalogoSimple === 'galeria') ? 24 : 5000 });
     },
     async _fetchArticulos({ q = '', todos = false, tam = 20, pagina = 1, append = false } = {}) {
       if (!this.idCliente || !this.urls.articulos) return;
@@ -3091,6 +3107,10 @@ function pedidoMasivoCore() {
       if (!this.draftId || !this.urls.confirmar || this.confirmando) return;
       if (this.guardadosPendientes) {
         this.mostrarAviso('Esperá a que terminen de guardarse las cantidades.', 'warning');
+        return;
+      }
+      if (!this.modoSimple && this.sucursalesConCargaOcultas.length) {
+        this.mostrarAviso('Hay sucursales con cantidades ocultas. Mostralas o vaciá sus cantidades antes de confirmar.', 'warning');
         return;
       }
       if (this.pedidoSoloConsulta) {
