@@ -126,6 +126,14 @@
     return t.replace(/\/0\/?$/, "/" + codMov + "/");
   }
 
+  function comprobantePdfUrl(root, fila) {
+    var tipo = String(pick(fila, "TipoComprobante") || "").toUpperCase();
+    var numero = String(pick(fila, "NroComprobante") || "");
+    if (!/^(FA|FB|FC|FM|FE|NCA|NCB|NCC|NCM|NCE|REC)$/.test(tipo) || !numero) return "";
+    var base = root && root.getAttribute("data-comprobante-pdf-url");
+    return base ? base + "?tipo=" + encodeURIComponent(tipo) + "&numero=" + encodeURIComponent(numero) : "";
+  }
+
   function renderRows(rows, columns, accCfg, withDetalle) {
     var tbody = el("tabla-listado-body");
     if (!tbody) return;
@@ -157,7 +165,9 @@
         }
         tds.push('<td class="py-2.5 pr-3 whitespace-nowrap">' + btns + "</td>");
       } else if (withDetalle) {
-        tds.push('<td class="py-2.5 pr-3"><button type="button" class="text-xs font-semibold text-sky-700 hover:underline dark:text-sky-300" data-ver-comprobante="' + idx + '">Ver detalle</button></td>');
+        var pdfUrl = comprobantePdfUrl(el("listado-app"), r);
+        var pdfLink = pdfUrl ? ' <a href="' + esc(pdfUrl) + '" target="_blank" rel="noopener" class="ml-2 text-xs font-semibold text-sky-700 hover:underline dark:text-sky-300">PDF</a>' : '';
+        tds.push('<td class="py-2.5 pr-3 whitespace-nowrap"><button type="button" class="text-xs font-semibold text-sky-700 hover:underline dark:text-sky-300" data-ver-comprobante="' + idx + '">Ver detalle</button>' + pdfLink + '</td>');
       }
       var tr = document.createElement("tr");
       tr.className =
@@ -383,3 +393,4 @@
     if (root && ["no-cancelados", "cuenta-corriente"].includes(root.getAttribute("data-slug"))) runSearch();
   });
 })();
+

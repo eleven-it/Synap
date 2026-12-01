@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import json
 import csv
+import re
 from decimal import Decimal
 
 from django.http import Http404, HttpResponse, HttpResponseForbidden
+from django.core.paginator import Paginator
 from django.urls import reverse
 from django.views import View
 from django.views.generic import TemplateView
@@ -26,6 +28,7 @@ from ecom.services.cartera_reportes_pdf import generar_pdf_cartera
 from ecom.services.comprobantes_no_cancelados_relay import listar_no_cancelados_relay
 from ecom.services.ctacte_relay import listar_movimientos_ctacte_relay
 from ecom.services.cartera_saldos import listar_saldos_clientes
+from ecom.services.comprobante_cliente_pdf import TIPOS_PDF, obtener_comprobante_cliente, generar_pdf_comprobante_cliente
 
 
 class ListadoMayoristappView(MayoristappWebSessionMixin, TemplateView):
@@ -110,6 +113,7 @@ class ListadoMayoristappView(MayoristappWebSessionMixin, TemplateView):
                 "detalle_comprobante": bool(
                     cfg.get("portal_cliente") and self.listado_slug in ("cuenta-corriente", "no-cancelados")
                 ),
+                "comprobante_pdf_url": reverse("ecom:mayoristapp_comprobante_cliente_pdf"),
             }
         )
         if cfg.get("portal_cliente") and self.listado_slug in ("cuenta-corriente", "no-cancelados"):
@@ -208,6 +212,19 @@ class ClientesMayoristappView(MayoristappWebSessionMixin, TemplateView):
                 "puede_editar_transporte": not es_cliente,
             }
         )
+        if not es_cliente and type(self) is ClientesMayoristappView:
+            base = str(sess_user.get("base_empresa") or "").strip()
+            cartera = listar_saldos_clientes(base, sess_user)
+            buscar = str(self.request.GET.get("q") or "").strip()
+            if buscar:
+                needle = buscar.casefold()
+                cartera = [fila for fila in cartera if needle in fila["nombre"].casefold()
+                           or needle in str(fila["codigo"]) or needle in fila["cuit"].casefold()]
+            context["clientes_cartera_pagina"] = Paginator(cartera, 50).get_page(
+                self.request.GET.get("pagina") or 1
+            )
+            context["clientes_cartera_buscar"] = buscar
+            context["clientes_cartera_total"] = len(cartera)
         return context
 
 
@@ -255,6 +272,8 @@ class SaldosClientesMayoristappView(MayoristappWebSessionMixin, TemplateView):
             for fila in filas:
                 writer.writerow([fila["codigo"], fila["nombre"], fila["cuit"],
                                  fila["vendedor"], f'{fila["saldo"]:.2f}'.replace(".", ",")])
+            writer.writerow(["", "TOTAL GENERAL", "", "",
+                             f'{sum((f["saldo"] for f in filas), Decimal("0")):.2f}'.replace(".", ",")])
             return resp
         return super().get(request, *args, **kwargs)
 
@@ -311,6 +330,40 @@ class CarteraReportePDFView(MayoristappWebSessionMixin, View):
         return respuesta
 
 
+class ComprobanteClientePDFView(MayoristappWebSessionMixin, View):
+    """Descarga el comprobante real del cliente activo dentro de la cartera."""
+
+    def get(self, request):
+        tipo = str(request.GET.get("tipo") or "").strip().upper()
+        numero = str(request.GET.get("numero") or "").strip()
+        if tipo not in TIPOS_PDF or not re.fullmatch(r"[A-Za-z0-9-]{1,60}", numero):
+            raise Http404("Comprobante no disponible.")
+        sess = request.session.get("user") or {}
+        base = str(sess.get("base_empresa") or "").strip()
+        idc = leer_idcliente_mayoristapp(request)
+        if not base or not idc or not cliente_accesible_por_sesion(base, idc, sess, solo_cartera=True):
+            return HttpResponseForbidden("Cliente fuera de tu cartera.")
+        datos = obtener_comprobante_cliente(base, idc, tipo, numero)
+        if not datos:
+            raise Http404("Comprobante no encontrado.")
+        cliente_guardado = leer_cliente_seleccionado(request)
+        raw = cliente_guardado[0] if isinstance(cliente_guardado, list) and cliente_guardado else cliente_guardado
+        raw = raw if isinstance(raw, dict) else {}
+        domicilios = (request.session.get("mayoristapp") or {}).get("domicilios_cliente") or []
+        domicilio = domicilios[0] if domicilios and isinstance(domicilios[0], dict) else {}
+        cliente = {
+            "nombre": raw.get("cliente") or raw.get("nombre_cliente") or "Cliente seleccionado",
+            "codigo": raw.get("Codigo") or idc,
+            "cuit": raw.get("CUIT") or "",
+            "domicilio": " ".join(str(domicilio.get(c) or "") for c in
+                                   ("Calle", "NroCalle", "Dpto", "NombreDistrito", "Provincia")).strip(),
+        }
+        pdf = generar_pdf_comprobante_cliente(tipo, numero, datos, get_empresa_para_reporte(base), cliente)
+        resp = HttpResponse(pdf, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{tipo}-{numero}.pdf"'
+        return resp
+
+
 def listado_view_factory(slug: str, portal: bool = False):
     """Genera clase de vista para un slug de listado."""
 
@@ -325,3 +378,4 @@ def listado_view_factory(slug: str, portal: bool = False):
         (ListadoMayoristappView,),
         {"listado_slug": slug},
     )
+
