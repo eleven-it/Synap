@@ -405,10 +405,6 @@ function pedidoMasivoCore() {
     },
     cambiarSucursalVisible(idDom, visible) {
       if (this.modoSimple) return false;
-      if (this.guardadosPendientes) {
-        this.mostrarAviso('Esperá a que terminen de guardarse las cantidades.', 'warning');
-        return false;
-      }
       const key = String(idDom);
       const next = { ...this.sucursalesOcultas };
       if (visible) delete next[key];
@@ -417,16 +413,15 @@ function pedidoMasivoCore() {
       this._sincronizarColumnasVisibles();
       return true;
     },
+    alternarSucursalVisible(idDom) {
+      return this.cambiarSucursalVisible(idDom, Boolean(this.sucursalesOcultas[String(idDom)]));
+    },
     mostrarTodasSucursales() {
       this.sucursalesOcultas = {};
       this._sincronizarColumnasVisibles();
     },
     deseleccionarTodasSucursales() {
       if (this.modoSimple) return false;
-      if (this.guardadosPendientes) {
-        this.mostrarAviso('Esperá a que terminen de guardarse las cantidades.', 'warning');
-        return false;
-      }
       this.sucursalesOcultas = Object.fromEntries(
         (this.sucursales || []).map((s) => [String(s.id_cliente_domicilio), true]),
       );

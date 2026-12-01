@@ -517,14 +517,16 @@
               </div>
               <p class="mb-2 text-xs text-slate-500 dark:text-slate-400">Ocultar una sucursal no borra sus cantidades.</p>
               <template x-for="s in sucursales" :key="'visible-' + s.id_cliente_domicilio">
-                <label class="flex min-h-10 items-center gap-2 border-t border-slate-100 py-1 text-sm text-slate-800 dark:border-slate-700 dark:text-slate-100">
-                  <input type="checkbox" class="h-4 w-4 accent-sky-600"
-                         :checked="!sucursalesOcultas[String(s.id_cliente_domicilio)]"
-                          :disabled="guardadosPendientes"
-                         @change="cambiarSucursalVisible(s.id_cliente_domicilio, $event.target.checked); $event.target.checked = !sucursalesOcultas[String(s.id_cliente_domicilio)]">
+                <button type="button" @click.stop="alternarSucursalVisible(s.id_cliente_domicilio)"
+                        :aria-pressed="!sucursalesOcultas[String(s.id_cliente_domicilio)]"
+                        :aria-label="(sucursalesOcultas[String(s.id_cliente_domicilio)] ? 'Mostrar ' : 'Ocultar ') + etiquetaSucursalCompleta(s)"
+                        class="flex min-h-10 w-full items-center gap-2 border-t border-slate-100 py-1 text-left text-sm text-slate-800 hover:bg-sky-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-700">
+                  <span class="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-slate-400 text-white"
+                        :class="sucursalesOcultas[String(s.id_cliente_domicilio)] ? 'bg-white dark:bg-slate-800' : 'border-sky-600 bg-sky-600'"
+                        aria-hidden="true"><span x-show="!sucursalesOcultas[String(s.id_cliente_domicilio)]" class="material-icons text-[13px] leading-none">check</span></span>
                   <span class="min-w-0 flex-1 truncate" :title="etiquetaSucursalCompleta(s)" x-text="'Suc ' + nroSucursal(s) + ' · ' + (s.nombre || s.etiqueta || '')"></span>
                   <small x-show="sucursalTieneCantidad(s.id_cliente_domicilio)" class="shrink-0 text-xs text-emerald-700 dark:text-emerald-300">Con carga</small>
-                </label>
+                </button>
               </template>
             </div>
           </details>
@@ -1680,5 +1682,5 @@
   .pm-matrix-viewport:not(.pm-simple-mode) .pm-matrix-desktop { flex: 0 0 auto; height: clamp(22rem, 57dvh, 38rem); }
 }
 </style>
-<script type="module" src="{% static 'ecom/js/pedido_masivo_app.mjs' %}?v=masivo59"></script>
+<script type="module" src="{% static 'ecom/js/pedido_masivo_app.mjs' %}?v=masivo60"></script>
 {% endblock %}
