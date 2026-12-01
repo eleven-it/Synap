@@ -389,12 +389,13 @@ class ClienteDomicilioRelayAPIView(APIView):
         if to_int_or_none(leer_idcliente_mayoristapp(request)) != codigo:
             return
         cv = resolver_viajante_operativo(sess_user)
-        cliente, credito, domicilios, iva = construir_payload_cliente_seleccionado(base, codigo, cv)
+        cliente, _, domicilios, _ = construir_payload_cliente_seleccionado(base, codigo, cv)
         if cliente:
-            guardar_cliente_seleccion_mayoristapp(
-                request, cliente_datos=cliente, autoriza_credito=credito,
-                idcliente=codigo, domicilios_cliente=domicilios, iva_incluido=iva,
-            )
+            bag = request.session.get("mayoristapp") or {}
+            bag["domicilios_cliente"] = domicilios
+            request.session["mayoristapp"] = bag
+            request.session["domicilios_cliente"] = domicilios
+            request.session.modified = True
 
     def get(self, request: Request) -> Response:
         base = _session_base_empresa(request)
