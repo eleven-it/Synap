@@ -79,6 +79,18 @@ class TestConfirmarLoteMasivo(TestCase):
             mock_conf.call_args_list[i].args[1].id_cliente_domicilio for i in range(2)
         ]
         self.assertEqual(sorted(doms), [10, 20])
+        self.assertEqual(
+            [(call.args[1], call.args[2]) for call in mock_add.call_args_list],
+            [(1, Decimal("2")), (1, Decimal("3"))],
+        )
+        self.assertIs(mock_add.call_args_list[0].args[0], mock_conf.call_args_list[0].args[0])
+        self.assertIs(mock_add.call_args_list[1].args[0], mock_conf.call_args_list[1].args[0])
+        self.assertIsNot(mock_conf.call_args_list[0].args[0], mock_conf.call_args_list[1].args[0])
+        self.assertEqual(
+            [(item["id_cliente_domicilio"], item["codigo_movimiento"])
+             for item in payload["detalle"]],
+            [(10, 101), (20, 102)],
+        )
 
     @patch("ecom.services.batch_checkout_masivo.aprobacion_pedidos_activa", return_value=True)
     @patch("ecom.services.batch_checkout_masivo.opciones_presentacion_articulo")
@@ -131,21 +143,43 @@ class TestConfirmarLoteMasivo(TestCase):
             cond_venta="Contado",
             lista_id=4,
         )
-        ok, _, _ = confirmar_lote_masivo(
-            d,
-            id_usuario=9,
-            id_punto_venta=1,
-            cod_viajante=2,
-            cabecera=cab,
-            es_supervisor=True,
-        )
+        with patch(
+            "ecom.services.batch_checkout_masivo._validar_entrega_antes_de_anular",
+            return_value=None,
+        ):
+            ok, _, _ = confirmar_lote_masivo(
+                d,
+                id_usuario=9,
+                id_punto_venta=1,
+                cod_viajante=2,
+                cabecera=cab,
+                es_supervisor=True,
+                forma_entrega="Transporte",
+                transportes_por_domicilio={"10": 101, "20": 202},
+                seguimientos_por_domicilio={"10": "GUIA-10", "20": "GUIA-20"},
+                observaciones="Indicaciones para todos",
+                observacion_interna="Nota interna",
+            )
         self.assertTrue(ok)
         self.assertEqual(mock_conf.call_count, 2)
         for call in mock_conf.call_args_list:
             datos = call.args[1]
             self.assertEqual(datos.fecha_pedido, cab.fecha_pedido)
+            self.assertEqual(datos.fecha_entrega, cab.fecha_entrega)
             self.assertEqual(datos.lista_id, 4)
             self.assertEqual(datos.vencimiento, cab.vencimiento)
+            self.assertEqual(datos.id_condventa, cab.id_condventa)
+            self.assertEqual(datos.cond_venta, cab.cond_venta)
+            self.assertEqual(datos.id_punto_venta, 1)
+            self.assertEqual(call.kwargs["cod_viajante"], 2)
+            self.assertEqual(datos.forma_entrega, "Transporte")
+            self.assertEqual(datos.observaciones, "Indicaciones para todos")
+            self.assertEqual(datos.observacion_interna, "Nota interna")
+        self.assertEqual(
+            [(call.args[1].id_cliente_domicilio, call.args[1].id_transporte,
+              call.args[1].nro_seguimiento) for call in mock_conf.call_args_list],
+            [(10, 101, "GUIA-10"), (20, 202, "GUIA-20")],
+        )
 
     @patch("ecom.services.batch_checkout_masivo.opciones_presentacion_articulo")
     @patch("ecom.services.batch_checkout_masivo.agregar_item")
