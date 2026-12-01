@@ -43,12 +43,56 @@
         <button id="cliente-nuevo-abrir" type="button" class="ml-2 rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800">Nuevo cliente</button>
         {% endif %}
       </div>
+      {% if clientes_cartera_pagina %}
+      <section class="mx-4 mt-5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/40 sm:mx-10 sm:p-5" aria-labelledby="clientes-cartera-titulo">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="clientes-cartera-titulo" class="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><span class="material-icons text-sky-600" aria-hidden="true">groups</span> Clientes de mi cartera</h2>
+            <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">{{ clientes_cartera_total }} clientes encontrados · Seleccioná uno para operar o editar su ficha.</p>
+          </div>
+          <form method="get" class="flex min-w-0 flex-1 flex-wrap gap-2 sm:max-w-lg" role="search">
+            <label class="sr-only" for="clientes-cartera-buscar">Buscar en cartera</label>
+            <input id="clientes-cartera-buscar" name="q" type="search" value="{{ clientes_cartera_buscar }}" placeholder="Nombre, código o CUIT"
+                   class="min-h-10 min-w-40 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" />
+            <button type="submit" class="inline-flex min-h-10 items-center gap-1 rounded-lg bg-sky-700 px-3 text-sm font-semibold text-white"><span class="material-icons text-base" aria-hidden="true">search</span> Buscar</button>
+          </form>
+        </div>
+        <div class="mt-4 max-h-[30rem] overflow-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+          <table class="w-full min-w-[700px] text-left text-sm text-slate-800 dark:text-slate-100">
+            <thead class="sticky top-0 z-10 bg-slate-100 text-xs uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300"><tr>
+              <th class="px-3 py-2">Código</th><th class="px-3 py-2">Cliente</th><th class="px-3 py-2">CUIT</th><th class="px-3 py-2">Vendedor</th><th class="px-3 py-2 text-right">Saldo</th><th class="px-3 py-2 text-right">Acciones</th>
+            </tr></thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+              {% for fila in clientes_cartera_pagina %}
+              <tr class="hover:bg-sky-50 dark:hover:bg-slate-800/70">
+                <td class="px-3 py-2 tabular-nums">{{ fila.codigo }}</td><td class="px-3 py-2 font-medium">{{ fila.nombre }}</td><td class="px-3 py-2">{{ fila.cuit }}</td><td class="px-3 py-2">{{ fila.vendedor }}</td><td class="px-3 py-2 text-right tabular-nums">$ {{ fila.saldo|floatformat:2 }}</td>
+                <td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-cliente-seleccionar="{{ fila.codigo }}" data-cliente-nombre="{{ fila.nombre }}" class="rounded-lg border border-sky-300 px-2 py-1 font-semibold text-sky-800 dark:text-sky-200">Seleccionar</button>
+                  {% if puede_editar_cliente %}<button type="button" data-cliente-editar="{{ fila.codigo }}" data-cliente-nombre="{{ fila.nombre }}" class="ml-1 rounded-lg border border-slate-300 px-2 py-1 font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200">Editar</button>{% endif %}</td>
+              </tr>
+              {% empty %}<tr><td colspan="6" class="px-3 py-8 text-center text-slate-500">No hay clientes en la cartera con ese filtro.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if clientes_cartera_pagina.paginator.num_pages > 1 %}
+        <nav class="mt-3 flex items-center justify-between text-sm" aria-label="Páginas de clientes">
+          {% if clientes_cartera_pagina.has_previous %}<a class="font-semibold text-sky-700 dark:text-sky-300" href="?q={{ clientes_cartera_buscar|urlencode }}&amp;pagina={{ clientes_cartera_pagina.previous_page_number }}">Anterior</a>{% else %}<span></span>{% endif %}
+          <span class="text-slate-600 dark:text-slate-300">Página {{ clientes_cartera_pagina.number }} de {{ clientes_cartera_pagina.paginator.num_pages }}</span>
+          {% if clientes_cartera_pagina.has_next %}<a class="font-semibold text-sky-700 dark:text-sky-300" href="?q={{ clientes_cartera_buscar|urlencode }}&amp;pagina={{ clientes_cartera_pagina.next_page_number }}">Siguiente</a>{% else %}<span></span>{% endif %}
+        </nav>
+        {% endif %}
+      </section>
+      {% endif %}
       {% endif %}
 
       {% if not reporte_destino and puede_crear_cliente or not reporte_destino and puede_editar_cliente %}
-      <form id="cliente-gestion-form" class="hidden mx-4 sm:mx-10 mt-5 rounded-xl border border-sky-200 p-4 dark:border-sky-800" autocomplete="off">
-        <h2 id="cliente-gestion-titulo" class="mb-3 text-lg font-semibold text-slate-900 dark:text-white">Cliente</h2>
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <form id="cliente-gestion-form" class="hidden mx-4 sm:mx-10 mt-5 rounded-2xl border border-sky-200 bg-white p-4 shadow-sm dark:border-sky-800 dark:bg-slate-900 sm:p-6" autocomplete="off">
+        <div class="mb-5 flex items-start gap-3 border-b border-slate-200 pb-4 dark:border-slate-700">
+          <span class="material-icons rounded-xl bg-sky-100 p-2 text-sky-700 dark:bg-sky-950 dark:text-sky-300" aria-hidden="true">person_add</span>
+          <div><h2 id="cliente-gestion-titulo" class="text-xl font-semibold text-slate-900 dark:text-white">Cliente</h2>
+            <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">Completá la identidad, los datos de contacto y el domicilio para operar con este cliente.</p></div>
+        </div>
+        <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+          <h3 class="col-span-full flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-100"><span class="material-icons text-lg text-sky-700 dark:text-sky-300" aria-hidden="true">badge</span> Identificación fiscal y comercial</h3>
           <label class="text-sm text-slate-700 dark:text-slate-200">Nombre o razón social
             <input name="nombreCliente" required maxlength="160" class="mt-1 w-full rounded-lg border p-2 text-slate-900" /></label>
           <label class="text-sm text-slate-700 dark:text-slate-200">Tipo de documento
@@ -59,10 +103,12 @@
             <select name="ivaCliente" required class="mt-1 w-full rounded-lg border p-2 text-slate-900"></select></label>
           <label class="text-sm text-slate-700 dark:text-slate-200">Tipo de cliente
             <select name="tipoCliente" required class="mt-1 w-full rounded-lg border p-2 text-slate-900"></select></label>
+          <h3 class="col-span-full mt-2 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-100"><span class="material-icons text-lg text-sky-700 dark:text-sky-300" aria-hidden="true">contact_phone</span> Contacto</h3>
           <label class="text-sm text-slate-700 dark:text-slate-200">Teléfono
             <input name="telefonoCliente" maxlength="80" class="mt-1 w-full rounded-lg border p-2 text-slate-900" /></label>
           <label class="text-sm text-slate-700 dark:text-slate-200">Correo electrónico
             <input name="emailCliente" type="email" maxlength="160" class="mt-1 w-full rounded-lg border p-2 text-slate-900" /></label>
+          <h3 class="col-span-full mt-2 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-100"><span class="material-icons text-lg text-sky-700 dark:text-sky-300" aria-hidden="true">location_on</span> Domicilio y entrega</h3>
           <label class="text-sm text-slate-700 dark:text-slate-200">Calle
             <input name="calleCliente" required maxlength="160" class="mt-1 w-full rounded-lg border p-2 text-slate-900" /></label>
           <label class="text-sm text-slate-700 dark:text-slate-200">Número
@@ -79,9 +125,9 @@
             <select name="idTransporte" class="mt-1 w-full rounded-lg border p-2 text-slate-900"></select></label>
         </div>
         <p id="cliente-gestion-status" class="mt-3 text-sm text-slate-600 dark:text-slate-300" role="status"></p>
-        <div class="mt-3 flex gap-2">
-          <button type="submit" class="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white">Guardar cliente</button>
-          <button id="cliente-gestion-cancelar" type="button" class="rounded-lg border px-4 py-2 text-sm dark:text-white">Cancelar</button>
+        <div class="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-4 dark:border-slate-700">
+          <button type="submit" class="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white"><span class="material-icons text-lg" aria-hidden="true">save</span> Guardar cliente</button>
+          <button id="cliente-gestion-cancelar" type="button" class="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-600 dark:text-white">Cancelar</button>
         </div>
       </form>
       {% endif %}
@@ -143,5 +189,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script type="module" src="{% static 'ecom/js/clientes_mayoristapp.js' %}?v=6"></script>
+<script type="module" src="{% static 'ecom/js/clientes_mayoristapp.js' %}?v=7"></script>
 {% endblock %}
+
