@@ -31,6 +31,12 @@ MENU_CONFIG = [
                 "deep_link": "/ecom/mayoristapp/pedidos/",
             },
             {
+                "name": "ecom_comprobantes_cartera",
+                "label": "Comprobantes",
+                "url": "ecom:mayoristapp_comprobantes_cartera",
+                "permission": "ecom.comprobantes.ver",
+            },
+            {
                 "name": "ecom_pedido_masivo",
                 "label": "Pedido masivo",
                 "url": "ecom:mayoristapp_pedido_masivo_sucursales",
@@ -103,3 +109,4 @@ MENU_CONFIG = [
         ],
     },
 ]
+
