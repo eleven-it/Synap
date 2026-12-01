@@ -44,6 +44,18 @@ test('pedido masivo abre catálogo acotado y agrega selección a la matriz', asy
   assert.equal(app.cantidadSeleccionados, 0);
 });
 
+test('volver sin agregar descarta los tildados del buscador masivo', () => {
+  const app = appMasivo();
+  app.catalogoMasivoAbierto = true;
+  app.cerrarPanelArt = () => {};
+  app.toggleSeleccionArticulo({ id_articulo: 7, nombre: 'Media roja' });
+  assert.equal(app.cantidadSeleccionados, 1);
+  app.cerrarCatalogoMasivo();
+  assert.equal(app.catalogoMasivoAbierto, false);
+  assert.equal(app.cantidadSeleccionados, 0);
+  assert.deepEqual(app.articulos, []);
+});
+
 test('los tildados en el buscador de escritorio se agregan aunque el desplegable se cierre', async () => {
   const app = appMasivo();
   app.panelArt = true;
