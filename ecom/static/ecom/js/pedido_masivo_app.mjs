@@ -86,6 +86,7 @@ function pedidoMasivoCore() {
     idxSuc: 0,
     cargandoSuc: false,
     sucursales: [],
+    sucursalesOcultas: {},
     articulos: [],
     celdas: {},
     celdasInvalidas: {},
@@ -382,6 +383,53 @@ function pedidoMasivoCore() {
     },
     get cantidadSeleccionados() {
       return Object.keys(this.articulosSeleccionados || {}).length;
+    },
+    get sucursalesVisibles() {
+      if (this.modoSimple) return this.sucursales;
+      return (this.sucursales || []).filter(
+        (s) => !this.sucursalesOcultas[String(s.id_cliente_domicilio)],
+      );
+    },
+    sucursalTieneCantidad(idDom) {
+      const suffix = ':' + String(idDom);
+      return Object.entries(this.celdas || {}).some(
+        ([key, value]) => key.endsWith(suffix) && Number(value) > 0,
+      );
+    },
+    cambiarSucursalVisible(idDom, visible) {
+      if (this.modoSimple) return false;
+      if (this.guardadosPendientes) {
+        this.mostrarAviso('Esperá a que terminen de guardarse las cantidades.', 'warning');
+        return false;
+      }
+      const key = String(idDom);
+      if (!visible && this.sucursalTieneCantidad(idDom)) {
+        this.mostrarAviso('Esta sucursal tiene cantidades. Quitalas antes de ocultarla.', 'warning');
+        return false;
+      }
+      if (!visible && this.sucursalesVisibles.length <= 1) {
+        this.mostrarAviso('Dejá al menos una sucursal visible.', 'warning');
+        return false;
+      }
+      const next = { ...this.sucursalesOcultas };
+      if (visible) delete next[key];
+      else next[key] = true;
+      this.sucursalesOcultas = next;
+      this._sincronizarColumnasVisibles();
+      return true;
+    },
+    mostrarTodasSucursales() {
+      this.sucursalesOcultas = {};
+      this._sincronizarColumnasVisibles();
+    },
+    _sincronizarColumnasVisibles() {
+      this.$nextTick(() => {
+        for (const ref of ['pmZoneMid', 'pmZoneMidHead', 'pmTotalesMid']) {
+          const el = this.$refs?.[ref];
+          if (el) el.scrollLeft = 0;
+        }
+        this._syncTotalesBarLayout();
+      });
     },
     get seleccionadosSimple() {
       return Object.values(this.articulosSeleccionados || {});
@@ -1008,6 +1056,7 @@ function pedidoMasivoCore() {
       if (this.draftId !== m.draft_id) {
         this.catalogoMasivoAbierto = false;
         this.articulosBusqueda = [];
+        this.sucursalesOcultas = {};
         this._limpiarSeleccionArticulos();
       }
       this.draftId = m.draft_id;
@@ -1078,6 +1127,14 @@ function pedidoMasivoCore() {
           : null,
       }));
       this.celdas = m.celdas || {};
+      const ocultasConCarga = Object.keys(this.sucursalesOcultas).filter(
+        (idDom) => this.sucursalTieneCantidad(idDom),
+      );
+      if (ocultasConCarga.length) {
+        const next = { ...this.sucursalesOcultas };
+        for (const idDom of ocultasConCarga) delete next[idDom];
+        this.sucursalesOcultas = next;
+      }
       this.celdasInvalidas = {};
       // Descuentos por fila (REQ-MAS-08/09): mapa id_articulo → % renglón efectivo.
       this.descuentosFila = m.descuentos_fila || {};
@@ -2729,11 +2786,11 @@ function pedidoMasivoCore() {
     },
     focusPrimeraCantidad(idArt) {
       this.$nextTick(() => {
-        if (!this.sucursales.length) {
+        if (!this.sucursalesVisibles.length) {
           this.focusBuscadorArt();
           return;
         }
-        const idDom = this.sucursales[0].id_cliente_domicilio;
+        const idDom = this.sucursalesVisibles[0].id_cliente_domicilio;
         const el = this._qtyInputVisible(idArt, idDom);
         if (el) {
           el.focus();
@@ -2745,8 +2802,8 @@ function pedidoMasivoCore() {
     },
     onEnterCantidad(idArt, si) {
       const next = si + 1;
-      if (next < this.sucursales.length) {
-        const idDom = this.sucursales[next].id_cliente_domicilio;
+      if (next < this.sucursalesVisibles.length) {
+        const idDom = this.sucursalesVisibles[next].id_cliente_domicilio;
         const el = this._qtyInputVisible(idArt, idDom);
         if (el) { el.focus(); el.select && el.select(); return; }
       }
