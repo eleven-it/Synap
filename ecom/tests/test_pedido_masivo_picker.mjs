@@ -44,6 +44,18 @@ test('pedido masivo abre catálogo acotado y agrega selección a la matriz', asy
   assert.equal(app.cantidadSeleccionados, 0);
 });
 
+test('volver sin agregar descarta los tildados del buscador masivo', () => {
+  const app = appMasivo();
+  app.catalogoMasivoAbierto = true;
+  app.cerrarPanelArt = () => {};
+  app.toggleSeleccionArticulo({ id_articulo: 7, nombre: 'Media roja' });
+  assert.equal(app.cantidadSeleccionados, 1);
+  app.cerrarCatalogoMasivo();
+  assert.equal(app.catalogoMasivoAbierto, false);
+  assert.equal(app.cantidadSeleccionados, 0);
+  assert.deepEqual(app.articulos, []);
+});
+
 test('los tildados en el buscador de escritorio se agregan aunque el desplegable se cierre', async () => {
   const app = appMasivo();
   app.panelArt = true;
@@ -73,6 +85,20 @@ test('todas las sucursales se ven por defecto y una con cantidades no se puede o
   assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10, 20]);
   app.guardadosPendientes = 1;
   assert.equal(app.cambiarSucursalVisible(10, false), false);
+});
+
+test('deseleccionar todas conserva las sucursales con carga', () => {
+  const app = appMasivo();
+  assert.equal(app.deseleccionarSucursalesSinCarga(), true);
+  assert.equal(app.sucursalesVisibles.length, 0);
+  assert.equal(app.puedeConfirmar, false);
+  app.mostrarTodasSucursales();
+  app.celdas = { '1:20': '3' };
+  assert.equal(app.deseleccionarSucursalesSinCarga(), true);
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [20]);
+  assert.equal(app.cambiarSucursalVisible(20, false), false);
+  app.guardadosPendientes = 1;
+  assert.equal(app.deseleccionarSucursalesSinCarga(), false);
 });
 
 test('pedido masivo guarda por sucursal y bloquea confirmación hasta terminar', async () => {
