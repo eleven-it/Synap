@@ -14,6 +14,7 @@ from django.core.paginator import Paginator
 from django.urls import reverse
 from django.views import View
 from django.views.generic import TemplateView
+from core.mysql_pool import mysql_cursor
 from core.report_pdf import get_empresa_para_reporte
 
 from ecom.mayoristapp_listado_config import (
@@ -29,6 +30,8 @@ from ecom.services.comprobantes_no_cancelados_relay import listar_no_cancelados_
 from ecom.services.ctacte_relay import listar_movimientos_ctacte_relay
 from ecom.services.cartera_saldos import listar_saldos_clientes
 from ecom.services.comprobante_cliente_pdf import TIPOS_PDF, obtener_comprobante_cliente, generar_pdf_comprobante_cliente
+from ecom.services.comprobantes_cartera import GRUPOS, listar_comprobantes_cartera, obtener_referencia_comprobante
+from ecom.services.pedido_comprobante_pdf import generar_pedido_pdf, generar_presupuesto_pdf
 
 
 class ListadoMayoristappView(MayoristappWebSessionMixin, TemplateView):
@@ -360,6 +363,93 @@ class ComprobanteClientePDFView(MayoristappWebSessionMixin, View):
         resp = HttpResponse(pdf, content_type="application/pdf")
         resp["Content-Disposition"] = f'inline; filename="{tipo}-{numero}.pdf"'
         return resp
+
+
+def _puede_ver_comprobantes(request):
+    from ecom.permissions import _user_has_perm
+    return any(_user_has_perm(request, permiso) for permiso in
+               ("ecom.comprobantes.ver", "ecom.pedidos.ver", "ecom.ctacte.ver"))
+
+
+class ComprobantesCarteraView(MayoristappWebSessionMixin, TemplateView):
+    """Documentos comerciales y fiscales de clientes de la cartera."""
+
+    template_name = "ecom/comprobantes_cartera.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        if getattr(request.user, "is_authenticated", False) and not _puede_ver_comprobantes(request):
+            return HttpResponseForbidden("Sin permiso para consultar comprobantes.")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        sess = self.request.session.get("user") or {}
+        filtros = {key: str(self.request.GET.get(key) or "").strip() for key in
+                   ("tipo", "desde", "hasta", "cliente", "numero")}
+        pagina_raw = str(self.request.GET.get("pagina") or "1")
+        pagina = max(1, min(int(pagina_raw), 1000)) if pagina_raw.isdecimal() else 1
+        try:
+            filas, siguiente = listar_comprobantes_cartera(
+                str(sess.get("base_empresa") or ""), sess, filtros, pagina=pagina
+            )
+            error = ""
+        except (ValueError, TypeError) as exc:
+            filas, siguiente, error = [], False, str(exc)
+        context.update({
+            "page_title": "Comprobantes",
+            "filtros": filtros,
+            "grupos": ((key, label) for key, label in (
+                ("todos", "Todos"), ("presupuestos", "Presupuestos"), ("pedidos", "Pedidos"),
+                ("facturas", "Facturas"), ("notas-credito", "Notas de crédito"),
+                ("recibos", "Recibos"), ("notas-debito", "Notas de débito"))),
+            "filas": filas, "pagina": pagina,
+            "siguiente": siguiente, "error": error,
+        })
+        return context
+
+
+class ComprobanteCarteraPDFView(MayoristappWebSessionMixin, View):
+    """PDF de un documento exacto, comprobando la cartera en cada descarga."""
+
+    def get(self, request, origen, referencia):
+        if not _puede_ver_comprobantes(request):
+            return HttpResponseForbidden("Sin permiso para consultar comprobantes.")
+        sess = request.session.get("user") or {}
+        base = str(sess.get("base_empresa") or "")
+        doc = obtener_referencia_comprobante(base, origen, referencia)
+        if not doc:
+            raise Http404("Comprobante no disponible.")
+        cliente_id = doc["cliente_id"]
+        if not cliente_accesible_por_sesion(base, cliente_id, sess, solo_cartera=True):
+            return HttpResponseForbidden("Cliente fuera de tu cartera.")
+        tipo, numero = str(doc["tipo"]), str(doc["numero"] or "")
+        if origen == "comp_ped":
+            usa_manual = str(request.session.get("usa_id_manual") or "").lower() in ("si", "sí", "true", "1")
+            generar = generar_presupuesto_pdf if tipo == "PRE" else generar_pedido_pdf
+            ok, error, pdf = generar(base, referencia, usa_id_manual=usa_manual)
+            if not ok or not pdf:
+                raise Http404(error or "PDF no disponible.")
+        else:
+            datos = obtener_comprobante_cliente(base, cliente_id, tipo, numero)
+            if not datos:
+                raise Http404("Comprobante no disponible.")
+            with mysql_cursor(base, dict_cursor=True) as cursor:
+                cursor.execute(
+                    """SELECT c.nombre_cliente AS nombre, c.CUIT AS cuit,
+                              CONCAT_WS(' ', d.Calle, d.NroCalle, d.Dpto) AS domicilio
+                       FROM cliente c LEFT JOIN cliente_domicilio d
+                         ON d.id_cliente = c.Codigo AND d.anulado = 'No'
+                       WHERE c.Codigo = %s ORDER BY d.id_cliente_domicilio LIMIT 1""",
+                    [cliente_id],
+                )
+                cliente = dict(cursor.fetchone() or {})
+            cliente["codigo"] = cliente_id
+            pdf = generar_pdf_comprobante_cliente(
+                tipo, numero, datos, get_empresa_para_reporte(base), cliente
+            )
+        response = HttpResponse(pdf, content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="{tipo}-{numero}.pdf"'
+        return response
 
 
 def listado_view_factory(slug: str, portal: bool = False):

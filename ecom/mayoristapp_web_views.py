@@ -67,6 +67,7 @@ def _hub_cards():
             "links": [
                 {"label": "Nuevo pedido", "url_name": "ecom:mayoristapp_venta", "enabled": True},
                 {"label": "Pedidos", "url_name": "ecom:mayoristapp_pedidos_hub", "enabled": True},
+                {"label": "Comprobantes", "url_name": "ecom:mayoristapp_comprobantes_cartera", "enabled": True},
                 {
                     "label": "Lista de precios PDF",
                     "url_name": "ecom:mayoristapp_lista_precios_pdf",
@@ -364,3 +365,4 @@ class AltaReciboMayoristappView(MayoristappWebSessionMixin, TemplateView):
             }
         )
         return context
+

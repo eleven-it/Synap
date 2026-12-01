@@ -94,6 +94,14 @@
         <label class="flex flex-col gap-1">Hasta
           <input type="date" x-model="fechaHasta" style="color-scheme: dark" class="min-h-9 rounded-md border border-slate-400 bg-slate-900 px-2 py-1.5 text-white focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400" aria-label="Fecha hasta">
         </label>
+        <label class="hidden flex-col gap-1 lg:flex">Estado
+          <select x-model="estadoFiltro" class="min-h-9 rounded-md border border-slate-400 bg-slate-900 px-2 py-1.5 text-white focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400" aria-label="Filtrar pedidos por estado">
+            <option value="">Todos los estados</option>
+            <template x-for="col in columnas" :key="'filtro-'+col.id">
+              <option :value="col.id" x-text="col.label"></option>
+            </template>
+          </select>
+        </label>
         <button type="button" x-show="fechaDesde || fechaHasta" @click="fechaDesde=''; fechaHasta=''" class="rounded-md border border-slate-500 px-2 py-1.5">Limpiar fechas</button>
         <div class="flex flex-wrap gap-x-3 font-semibold" aria-live="polite">
           <span x-text="`Neto: ${moneda(totalNeto())}`"></span>
@@ -112,7 +120,7 @@
       <div class="mb-3 flex-shrink-0 overflow-x-hidden">
         <div class="flex flex-wrap gap-2" role="tablist" aria-label="Filtrar por estado">
           <button type="button"
-                  @click="columnaMovil='todas'"
+                  @click="estadoFiltro=''; columnaMovil='todas'"
                   :class="columnaMovil==='todas' ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600'"
                   class="inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold">
             Todas
@@ -120,7 +128,7 @@
           </button>
           <template x-for="col in columnas" :key="'chip-'+col.id">
             <button type="button"
-                    @click="columnaMovil=col.id"
+                    @click="estadoFiltro=''; columnaMovil=col.id"
                     :class="columnaMovil===col.id ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600'"
                     class="inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold">
               <span x-text="col.label"></span>
@@ -382,8 +390,8 @@
       <table class="min-w-full text-left text-sm">
         <thead class="sticky top-0 bg-slate-100 text-xs uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-400">
           <tr>
-            <th class="px-3 py-2">Pedido</th>
             <th class="px-3 py-2">Documento</th>
+            <th class="px-3 py-2">Estado</th>
             <th class="px-3 py-2">Cliente</th>
             <th class="px-3 py-2">Sucursal</th>
             <th class="px-3 py-2">Vendedor</th>
@@ -395,7 +403,6 @@
         <tbody>
           <template x-for="it in itemsListaPaginados()" :key="it.id_ref">
             <tr class="border-t border-slate-100 dark:border-slate-700">
-              <td class="px-3 py-2 text-xs font-semibold uppercase text-slate-500" x-text="labels[it.columna] || it.columna"></td>
               <td class="px-3 py-2">
                 <a :href="it.tipo==='lote_masivo' ? urlLoteMasivo(it) : it.url"
                    class="font-semibold text-purple-700 hover:underline dark:text-purple-400"
@@ -405,6 +412,7 @@
                       class="ml-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
                       :class="badgeLoteClase(it)" x-text="badgeLoteTexto(it)"></span>
               </td>
+              <td class="px-3 py-2 text-xs font-semibold uppercase text-slate-500 dark:text-slate-300" x-text="labels[it.columna] || it.columna"></td>
               <td class="px-3 py-2 text-slate-700 dark:text-slate-200">
                 <span x-text="it.cliente || (it.meta && it.meta.nombre_cliente) || '—'"></span>
                 <div x-show="it.tipo==='lote_masivo' && rollupChips(it).length" class="mt-1 flex flex-wrap gap-1">
@@ -543,6 +551,7 @@ function pedidosHubApp() {
     vista: 'kanban',
     columnaMovil: 'todas',
     busqueda: '',
+    estadoFiltro: '',
     fechaDesde: '',
     fechaHasta: '',
     ocultarDeposito: false,
@@ -624,7 +633,10 @@ function pedidosHubApp() {
       return hay.includes(q);
     },
     itemsFiltrados() {
-      return this.itemsPlanos.filter((it) => this.coincideBusqueda(it) && this.coincideFecha(it));
+      return this.itemsPlanos.filter((it) => this.coincideBusqueda(it) && this.coincideFecha(it) && this.coincideEstado(it));
+    },
+    coincideEstado(it) {
+      return !this.estadoFiltro || it.columna === this.estadoFiltro;
     },
     coincideFecha(it) {
       const m = String(it.fecha || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -645,7 +657,9 @@ function pedidosHubApp() {
       if (this.busqueda.trim()) params.set('busqueda', this.busqueda.trim());
       if (this.fechaDesde) params.set('fecha_desde', this.fechaDesde);
       if (this.fechaHasta) params.set('fecha_hasta', this.fechaHasta);
-      if (window.matchMedia('(max-width: 1023px)').matches && this.columnaMovil !== 'todas') params.set('columna', this.columnaMovil);
+      const columna = window.matchMedia('(max-width: 1023px)').matches && this.columnaMovil !== 'todas'
+        ? this.columnaMovil : this.estadoFiltro;
+      if (columna) params.set('columna', columna);
       window.location.href = `${this.urls.exportar_tpl.replace('{formato}', formato)}?${params}`;
     },
     itemsMovilFiltrados() {
@@ -709,7 +723,7 @@ function pedidosHubApp() {
         .map((d) => ({ key: d.key, label: `${d.label}: ${Number(r[d.key])}`, clase: d.clase }));
     },
     itemsColumna(col) {
-      return (col.items || []).filter((it) => this.coincideBusqueda(it));
+      return (col.items || []).filter((it) => this.coincideBusqueda(it) && this.coincideFecha(it) && this.coincideEstado(it));
     },
     countColumna(col) {
       return this.itemsColumna(col).length;
@@ -1015,3 +1029,4 @@ function pedidosHubApp() {
 }
 </script>
 {% endblock %}
+

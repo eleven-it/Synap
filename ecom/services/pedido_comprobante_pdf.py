@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.report_pdf import get_empresa_para_reporte
 from django.conf import settings
 from core.utils.administranet_types import to_decimal_or_none
+from core.mysql_pool import mysql_cursor
 from ecom.services.comprobantes_relay import detalle_pedido_relay
 from ecom.services.pedido_cabecera_relay import cabecera_pedido_relay, entrega_renglones_pedido
 
@@ -59,9 +60,40 @@ def generar_pedido_pdf(
     return True, None, pdf
 
 
+def generar_presupuesto_pdf(base_empresa: str, cod_mov: int, *, usa_id_manual: bool = False):
+    """PDF de PRE con el mismo diseño del pedido, sin columnas de entrega."""
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            """SELECT cp.NroComprobante AS nro_comprobante,
+                      DATE_FORMAT(cp.Fecha, '%%d/%%m/%%Y') AS fecha,
+                      cp.Codigo AS id_cliente, cp.SubtotalDesc AS subtotal_desc,
+                      cp.IVA1 AS iva_1, cp.IVA2 AS iva_2, cp.Exento AS exento,
+                      cp.impuesto_interno_total AS impuesto_interno_total,
+                      cp.total_percep,
+                      (cp.SubtotalDesc + cp.IVA1 + cp.IVA2 + COALESCE(cp.total_percep, 0)) AS total,
+                      cp.CondVenta AS cond_venta, cp.FormaEntrega AS forma_entrega,
+                      DATE_FORMAT(cp.FechaEntrega, '%%d/%%m/%%Y') AS fecha_entrega,
+                      cp.Detalle AS observaciones, c.nombre_cliente,
+                      c.CUIT AS cuit_cliente, v.Nombre AS nombre_viajante
+               FROM comp_ped cp JOIN cliente c ON c.Codigo = cp.Codigo
+               LEFT JOIN viajantes v ON v.CodViajante = cp.CodViajante
+               WHERE cp.CodigoMovimiento = %s AND cp.TipoComprobante = 'PRE'
+                 AND COALESCE(cp.Anulado, 'No') <> 'Si' LIMIT 1""",
+            [cod_mov],
+        )
+        cab = cursor.fetchone()
+    if not cab:
+        return False, "Presupuesto no encontrado.", None
+    renglones = detalle_pedido_relay(base_empresa, cod_mov, usa_id_manual=usa_id_manual)
+    try:
+        return True, None, _render_pdf(dict(cab), renglones, base_empresa=base_empresa, titulo="PRESUPUESTO")
+    except Exception as exc:  # pragma: no cover
+        return False, f"No se pudo generar el PDF: {exc}", None
+
+
 def _render_pdf(cab: Dict[str, Any], renglones: List[Dict[str, Any]], *, base_empresa: str,
                 domicilio: Optional[Dict[str, Any]] = None,
-                entrega: Optional[Dict[str, Any]] = None) -> bytes:
+                entrega: Optional[Dict[str, Any]] = None, titulo: str = "PEDIDO") -> bytes:
     from datetime import datetime
 
     from reportlab.lib import colors
@@ -81,7 +113,11 @@ def _render_pdf(cab: Dict[str, Any], renglones: List[Dict[str, Any]], *, base_em
     estilo_head = ParagraphStyle("head", fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=colors.white)
     estilo_tot = ParagraphStyle("tot", fontName="Helvetica-Bold", fontSize=9, leading=11)
 
-    headers = ["Cód.", "Descripción", "Cant.", "Entreg.", "Pend.", "IVA %", "Neto x U", "Precio total"]
+    es_pedido = titulo == "PEDIDO"
+    headers = ["Cód.", "Descripción", "Cant."]
+    if es_pedido:
+        headers += ["Entreg.", "Pend."]
+    headers += ["IVA %", "Neto x U", "Precio total"]
     data: List[List[Any]] = [[Paragraph(h, estilo_head) for h in headers]]
     for r in renglones:
         cod = r.get("CodigoArticulo") or r.get("IDArt")
@@ -90,18 +126,25 @@ def _render_pdf(cab: Dict[str, Any], renglones: List[Dict[str, Any]], *, base_em
         neto_r = to_decimal_or_none(r.get("PrecioNetoxR")) or (neto_u * cant)
         total_r = neto_r + (to_decimal_or_none(r.get("PrecioIVAxR")) or Decimal("0"))
         iva = to_decimal_or_none(r.get("TipoIVA"))
-        data.append([
+        celdas = [
             Paragraph(_esc(str(cod or "")), estilo),
             Paragraph(_esc(str(r.get("Descripcion") or "")), estilo),
             Paragraph(str(cant), ParagraphStyle("c", parent=estilo, alignment=2)),
-            Paragraph(str(r.get("cantidad_entregada", 0)), ParagraphStyle("e", parent=estilo, alignment=2)),
-            Paragraph(str(r.get("cantidad_pendiente", cant)), ParagraphStyle("pd", parent=estilo, alignment=2)),
+        ]
+        if es_pedido:
+            celdas += [
+                Paragraph(str(r.get("cantidad_entregada", 0)), ParagraphStyle("e", parent=estilo, alignment=2)),
+                Paragraph(str(r.get("cantidad_pendiente", cant)), ParagraphStyle("pd", parent=estilo, alignment=2)),
+            ]
+        celdas += [
             Paragraph(str(iva if iva is not None else ""), ParagraphStyle("iva", parent=estilo, alignment=2)),
             Paragraph(_fmt_money(neto_u), ParagraphStyle("p", parent=estilo, alignment=2)),
             Paragraph(_fmt_money(total_r), ParagraphStyle("t", parent=estilo, alignment=2)),
-        ])
+        ]
+        data.append(celdas)
 
-    col_widths = [ancho_util * p for p in (0.09, 0.34, 0.08, 0.09, 0.09, 0.07, 0.11, 0.13)]
+    col_widths = [ancho_util * p for p in ((0.09, 0.34, 0.08, 0.09, 0.09, 0.07, 0.11, 0.13)
+                                          if es_pedido else (0.11, 0.45, 0.09, 0.08, 0.13, 0.14))]
     tabla = Table(data, colWidths=col_widths, repeatRows=1)
     tabla.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), azul),
@@ -134,7 +177,7 @@ def _render_pdf(cab: Dict[str, Any], renglones: List[Dict[str, Any]], *, base_em
         pagesize=page_size,
         leftMargin=margin,
         rightMargin=margin,
-        title=f"Pedido {cab.get('nro_comprobante') or ''}",
+        title=f"{titulo.title()} {cab.get('nro_comprobante') or ''}",
     )
 
     def _marco(canvas, doc_obj):
@@ -151,7 +194,7 @@ def _render_pdf(cab: Dict[str, Any], renglones: List[Dict[str, Any]], *, base_em
                              preserveAspectRatio=True, mask="auto")
         canvas.setFillColor(azul)
         canvas.setFont("Helvetica-Bold", 14)
-        canvas.drawRightString(w - margin, h - 14 * mm, "PEDIDO")
+        canvas.drawRightString(w - margin, h - 14 * mm, titulo)
         canvas.setFont("Helvetica-Bold", 9)
         canvas.drawRightString(w - margin, h - 20 * mm, "Nro: " + str(cab.get("nro_comprobante") or ""))
         canvas.setFont("Helvetica", 8)
@@ -207,3 +250,4 @@ def _render_pdf(cab: Dict[str, Any], renglones: List[Dict[str, Any]], *, base_em
     doc.addPageTemplates(PageTemplate(id="pedido", frames=[marco], onPage=_marco))
     doc.build(elementos)
     return buf.getvalue()
+

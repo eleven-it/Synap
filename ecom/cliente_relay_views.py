@@ -357,6 +357,46 @@ class ClienteDomicilioRelayAPIView(APIView):
 
     permission_classes = [EcomMayoristappSessionPermission]
 
+    @staticmethod
+    def _validar_domicilio(base, data, editar=False):
+        sufijo = "Ed" if editar else ""
+        calle = str(data.get(f"calleCliente{sufijo}") or "").strip()
+        numero = str(data.get(f"numeroCliente{sufijo}") or "").strip()
+        depto = str(data.get(f"deptoCliente{sufijo}") or "").strip()
+        if not calle or not numero or len(calle) > 160 or len(numero) > 30 or len(depto) > 80:
+            return "Completá el nombre o calle y el código o número de sucursal."
+        provincia = to_int_or_none(data.get(f"provinciaCliente{sufijo}"))
+        departamento = to_int_or_none(data.get(f"departamentoCliente{sufijo}"))
+        distrito = to_int_or_none(data.get(f"distritoCliente{sufijo}"))
+        zona = to_int_or_none(data.get(f"zonaCliente{sufijo}"))
+        transporte = to_int_or_none(data.get(f"idTransporte{sufijo}"))
+        if provincia not in list_provincias(base):
+            return "Seleccioná una provincia válida."
+        if departamento not in list_departamentos(base, provincia):
+            return "Seleccioná un departamento de esa provincia."
+        if distrito not in list_distritos(base, departamento):
+            return "Seleccioná una localidad de ese departamento."
+        if zona is not None and zona not in list_zonas_erp(base, provincia):
+            return "Seleccioná una zona de esa provincia."
+        if transporte is not None:
+            disponibles = consultar_transportes_cliente(base, to_int_or_none(data.get("idCliente")) or 0)["transportes"]
+            if transporte not in {to_int_or_none(t["id"]) for t in disponibles}:
+                return "Seleccioná un transporte activo."
+        return None
+
+    @staticmethod
+    def _refrescar_sesion(request, base, codigo, sess_user):
+        if to_int_or_none(leer_idcliente_mayoristapp(request)) != codigo:
+            return
+        cv = resolver_viajante_operativo(sess_user)
+        cliente, _, domicilios, _ = construir_payload_cliente_seleccionado(base, codigo, cv)
+        if cliente:
+            bag = request.session.get("mayoristapp") or {}
+            bag["domicilios_cliente"] = domicilios
+            request.session["mayoristapp"] = bag
+            request.session["domicilios_cliente"] = domicilios
+            request.session.modified = True
+
     def get(self, request: Request) -> Response:
         base = _session_base_empresa(request)
         if not base:
@@ -375,7 +415,7 @@ class ClienteDomicilioRelayAPIView(APIView):
             if id_dom is None:
                 return Response({"detail": "idDomicilio requerido."}, status=400)
             id_cli = id_cliente_de_domicilio(base, id_dom)
-            if id_cli is None or not cliente_accesible_por_sesion(base, id_cli, sess_user):
+            if id_cli is None or not cliente_accesible_por_sesion(base, id_cli, sess_user, solo_cartera=True):
                 return Response({"detail": "Domicilio no disponible."}, status=403)
             dm, err = trae_domicilio_completo(base, id_dom)
             if err or not dm:
@@ -405,24 +445,39 @@ class ClienteDomicilioRelayAPIView(APIView):
             return Response({"detail": "Parámetro ajax requerido."}, status=400)
         accion = (request.data.get("accion") or "").strip().lower()
         sess_user = _session_user(request)
+        if str(sess_user.get("tipousuario") or "").strip().lower() == "cliente":
+            return Response({"detail": "Sin permiso para gestionar domicilios."}, status=403)
         if accion == "alta":
+            if not (_user_has_perm(request, "clientes.crear") or _user_has_perm(request, "clientes.editar")
+                    or _user_has_perm(request, "ecom.clientes.editar")):
+                return Response({"detail": "Sin permiso para agregar domicilios."}, status=403)
             id_cli = to_int_or_none(request.data.get("idCliente"))
-            if id_cli is None or not cliente_accesible_por_sesion(base, id_cli, sess_user):
+            if id_cli is None or not cliente_accesible_por_sesion(base, id_cli, sess_user, solo_cartera=True):
                 return Response({"detail": "Cliente no disponible para alta de domicilio."}, status=403)
+            error = self._validar_domicilio(base, request.data)
+            if error:
+                return Response({"detail": error}, status=400)
             payload, err = alta_domicilio_relay(base, dict(request.data))
             if err:
                 return Response({"detail": err, "estado": "error"}, status=400)
+            self._refrescar_sesion(request, base, id_cli, sess_user)
             return Response(payload)
         if accion == "editar":
+            if not (_user_has_perm(request, "clientes.editar") or _user_has_perm(request, "ecom.clientes.editar")):
+                return Response({"detail": "Sin permiso para editar domicilios."}, status=403)
             id_dom = to_int_or_none(request.data.get("idClienteDom"))
             if id_dom is None:
                 return Response({"detail": "idClienteDom requerido."}, status=400)
             id_cli = id_cliente_de_domicilio(base, id_dom)
-            if id_cli is None or not cliente_accesible_por_sesion(base, id_cli, sess_user):
+            if id_cli is None or not cliente_accesible_por_sesion(base, id_cli, sess_user, solo_cartera=True):
                 return Response({"detail": "Domicilio no disponible."}, status=403)
+            error = self._validar_domicilio(base, request.data, editar=True)
+            if error:
+                return Response({"detail": error}, status=400)
             payload, err = edita_domicilio_relay(base, dict(request.data))
             if err:
                 return Response({"detail": err, "estado": "error"}, status=400)
+            self._refrescar_sesion(request, base, id_cli, sess_user)
             return Response(payload)
         return Response({"detail": "accion inválida (use alta o editar)."}, status=400)
 
@@ -637,3 +692,4 @@ class ClienteRapidoRelayAPIView(APIView):
                 return Response({"detail": "No se encontró el cliente."}, status=404)
             return Response({"cliente": fila})
         return Response({"detail": "accion inválida."}, status=400)
+

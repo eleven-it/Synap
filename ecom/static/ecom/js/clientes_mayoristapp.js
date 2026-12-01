@@ -82,28 +82,111 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
   provincia.addEventListener("change", () => cargarDepartamentos().catch((e) => { mensaje.textContent = e.message; }));
   departamento.addEventListener("change", () => cargarDistritos().catch((e) => { mensaje.textContent = e.message; }));
   const identidad = ["nombreCliente", "tipoDocCliente", "documentoCliente", "ivaCliente", "tipoCliente"];
-  const domicilioTransporte = document.getElementById("cliente-gestion-domicilio");
-  const domicilioWrap = document.getElementById("cliente-gestion-domicilio-wrap");
-  let transporteOriginal = "";
-  const cargarDomiciliosTransporte = async (codigo) => {
-    if (!domicilioTransporte) return;
+  const sucursales = document.getElementById("cliente-sucursales");
+  const sucursalEditor = document.getElementById("cliente-sucursal-editor");
+  const sucursalStatus = document.getElementById("cliente-sucursal-status");
+  const sucursalCampo = (name) => campo(`sucursal${name}`);
+  let sucursalActual = "";
+  let catalogoInicial = null;
+  const geoSucursal = async (provinciaId, departamentoId, distritoId = "", zonaId = "") => {
+    cargarOpciones(sucursalCampo("Departamento"), provinciaId ? await catalogo("departamento", { idProvincia: provinciaId }) : {}, departamentoId);
+    cargarOpciones(sucursalCampo("Distrito"), departamentoId ? await catalogo("distrito", { idDepartamento: departamentoId }) : {}, distritoId);
+    const url = new URL(root.dataset.domicilioUrl, window.location.origin);
+    url.searchParams.set("ajax", "1"); url.searchParams.set("accion", "zona");
+    url.searchParams.set("idProvincia", provinciaId || "");
+    const response = await fetch(url, { credentials: "same-origin" });
+    const zonas = await response.json();
+    if (!response.ok) throw new Error(zonas.detail || "No se pudieron cargar las zonas.");
+    cargarOpciones(sucursalCampo("Zona"), zonas, zonaId);
+  };
+  sucursalCampo("Provincia")?.addEventListener("change", () =>
+    geoSucursal(sucursalCampo("Provincia").value, "").catch(e => { sucursalStatus.textContent = e.message; }));
+  sucursalCampo("Departamento")?.addEventListener("change", async () => {
+    try { cargarOpciones(sucursalCampo("Distrito"), await catalogo("distrito", { idDepartamento: sucursalCampo("Departamento").value })); }
+    catch (e) { sucursalStatus.textContent = e.message; }
+  });
+  const abrirSucursal = async (id = "") => {
+    if (!sucursalEditor) return;
+    sucursalActual = String(id || "");
+    ["Calle", "Numero", "Piso"].forEach(n => { sucursalCampo(n).value = ""; });
+    cargarOpciones(sucursalCampo("Provincia"), catalogoInicial?.provincia || {});
+    cargarOpciones(sucursalCampo("Transporte"), catalogoInicial?.transporte || {});
+    sucursalEditor.classList.remove("hidden");
+    sucursalStatus.textContent = "";
+    document.getElementById("cliente-sucursal-titulo").textContent = id ? "Editar domicilio / sucursal" : "Nueva sucursal";
+    try {
+      if (id) {
+        const url = new URL(root.dataset.domicilioUrl, window.location.origin);
+        url.searchParams.set("ajax", "1"); url.searchParams.set("accion", "traer");
+        url.searchParams.set("idDomicilio", id);
+        const response = await fetch(url, { credentials: "same-origin" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || "No se pudo abrir el domicilio.");
+        const d = result.dom;
+        sucursalCampo("Calle").value = d.Calle || "";
+        sucursalCampo("Numero").value = d.NroCalle || "";
+        sucursalCampo("Piso").value = d.Dpto || "";
+        sucursalCampo("Provincia").value = String(d.CodProvincia || "");
+        await geoSucursal(d.CodProvincia, d.IDDepartamento, d.IDDistrito, d.id_zona);
+        sucursalCampo("Transporte").value = String(d.id_transporte || "");
+      } else {
+        sucursalCampo("Provincia").value = provincia.value;
+        await geoSucursal(provincia.value, departamento.value, distrito.value);
+      }
+      sucursalEditor.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (e) { sucursalStatus.textContent = e.message; }
+  };
+  const cargarSucursales = async (codigo) => {
+    if (!sucursales) return;
     const response = await fetch(`${root.dataset.transporteUrl}?codigo=${encodeURIComponent(codigo)}`, { credentials: "same-origin" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "No se pudieron cargar los domicilios.");
-    domicilioTransporte.replaceChildren();
-    (data.domicilios || []).forEach((domicilio) => {
-      const option = new Option(`${domicilio.calle || "Domicilio"} ${domicilio.numero || ""}`.trim(), domicilio.id);
-      option.dataset.transporte = domicilio.id_transporte == null ? "" : String(domicilio.id_transporte);
-      domicilioTransporte.add(option);
+    const lista = document.getElementById("cliente-sucursales-lista");
+    lista.replaceChildren();
+    (data.domicilios || []).forEach((d) => {
+      const boton = document.createElement("button");
+      boton.type = "button";
+      boton.className = "rounded-lg border border-sky-300 bg-white px-3 py-2 text-left text-sm text-sky-900 dark:bg-slate-900 dark:text-sky-200";
+      boton.textContent = `${d.numero || "Sin código"} · ${d.calle || "Domicilio"}${d.zona ? ` · ${d.zona}` : ""}`;
+      boton.addEventListener("click", () => abrirSucursal(d.id));
+      lista.append(boton);
     });
-    const elegir = () => {
-      transporteOriginal = domicilioTransporte.selectedOptions[0]?.dataset.transporte || "";
-      campo("idTransporte").value = transporteOriginal;
-    };
-    domicilioTransporte.onchange = elegir;
-    domicilioWrap?.classList.toggle("hidden", !domicilioTransporte.options.length);
-    elegir();
+    if (!lista.children.length) lista.textContent = "Este cliente todavía no tiene domicilios de entrega.";
   };
+  document.getElementById("cliente-sucursal-nueva")?.addEventListener("click", () => abrirSucursal());
+  document.getElementById("cliente-sucursal-cancelar")?.addEventListener("click", () => sucursalEditor.classList.add("hidden"));
+  sucursalEditor?.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+  document.getElementById("cliente-sucursal-guardar")?.addEventListener("click", async (event) => {
+    const codigo = form.dataset.codigo;
+    const valores = ["Calle", "Numero", "Provincia", "Departamento", "Distrito"];
+    if (!codigo || valores.some(n => !String(sucursalCampo(n).value || "").trim())) {
+      sucursalStatus.textContent = "Completá nombre/calle, código/número, provincia, departamento y localidad.";
+      return;
+    }
+    const editar = !!sucursalActual;
+    const sufijo = editar ? "Ed" : "";
+    const data = { accion: editar ? "editar" : "alta", idCliente: codigo };
+    if (editar) data.idClienteDom = sucursalActual;
+    const claves = { Calle: "calleCliente", Numero: "numeroCliente", Piso: "deptoCliente",
+                    Provincia: "provinciaCliente", Departamento: "departamentoCliente",
+                    Distrito: "distritoCliente", Zona: "zonaCliente", Transporte: "idTransporte" };
+    Object.entries(claves).forEach(([origen, destino]) => { data[`${destino}${sufijo}`] = sucursalCampo(origen).value; });
+    event.currentTarget.disabled = true;
+    sucursalStatus.textContent = "Guardando sucursal…";
+    try {
+      const response = await fetch(`${root.dataset.domicilioUrl}?ajax=1`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") },
+        body: JSON.stringify(data),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "No se pudo guardar la sucursal.");
+      await cargarSucursales(codigo);
+      sucursalStatus.textContent = "Sucursal guardada en la ficha del cliente.";
+      sucursalEditor.classList.add("hidden");
+    } catch (e) { sucursalStatus.textContent = e.message; }
+    finally { event.currentTarget.disabled = false; }
+  });
   const mostrar = async (codigo = "") => {
     root.dataset.creando = codigo ? "" : "1";
     document.getElementById("cliente-seleccion-panel")?.classList.toggle("hidden", !codigo);
@@ -115,12 +198,14 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
     form.scrollIntoView({ behavior: "smooth", block: "start" });
     try {
       const inicial = await catalogo("inicio");
+      catalogoInicial = inicial;
       cargarOpciones(campo("ivaCliente"), inicial.ivaCliente);
       cargarOpciones(campo("tipoCliente"), inicial.tipoCliente);
       cargarOpciones(provincia, inicial.provincia);
       cargarOpciones(campo("idTransporte"), inicial.transporte);
-      campo("idTransporte").disabled = !!codigo && !domicilioTransporte;
-      domicilioWrap?.classList.add("hidden");
+      document.getElementById("cliente-alta-transporte-wrap")?.classList.toggle("hidden", !!codigo);
+      sucursales?.classList.toggle("hidden", !codigo);
+      sucursalEditor?.classList.add("hidden");
       let actual = {};
       if (codigo) actual = (await catalogo("obtieneCliente", { codCliente: codigo })).cliente || {};
       const valores = {
@@ -134,7 +219,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       if (codigo) {
         await cargarDepartamentos(actual.IDDepartamento);
         await cargarDistritos(actual.IDDistrito);
-        await cargarDomiciliosTransporte(codigo);
+        await cargarSucursales(codigo);
       } else {
         cargarOpciones(departamento, {});
         cargarOpciones(distrito, {});
@@ -162,6 +247,7 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
     }
     delete data.documentoCliente;
     if (codigo) delete data.idTransporte;
+    Object.keys(data).filter(key => key.startsWith("sucursal")).forEach(key => { delete data[key]; });
     const boton = form.querySelector('button[type="submit"]');
     boton.disabled = true;
     mensaje.textContent = "Guardando cliente…";
@@ -174,17 +260,6 @@ function iniciarGestionClientes(root, seleccionarUrl, statusEl) {
       const resultado = await response.json();
       if (!response.ok) throw new Error(resultado.detail || resultado.cartel || "No se pudo guardar el cliente.");
       const id = resultado.codigo || codigo;
-      if (codigo && domicilioTransporte?.value && campo("idTransporte").value &&
-          campo("idTransporte").value !== transporteOriginal) {
-        const transportResponse = await fetch(root.dataset.transporteUrl, {
-          method: "POST", credentials: "same-origin",
-          headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") },
-          body: JSON.stringify({ codigo, id_domicilio: domicilioTransporte.value,
-                                 id_transporte: campo("idTransporte").value }),
-        });
-        const transportResult = await transportResponse.json();
-        if (!transportResponse.ok) throw new Error(transportResult.detail || "El cliente se guardó, pero no se pudo guardar el transporte.");
-      }
       await seleccionarCliente(seleccionarUrl, id, statusEl);
       root.dataset.codigo = String(id);
       root.dataset.creando = "";

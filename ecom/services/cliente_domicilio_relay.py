@@ -15,7 +15,7 @@ from core.utils.administranet_types import str_or_default, to_int_or_none
 def id_cliente_de_domicilio(base_empresa: str, id_domicilio: int) -> Optional[int]:
     """``id_cliente`` de la fila (para permisos)."""
     pool = get_mysql_pool()
-    sql = "SELECT id_cliente FROM cliente_domicilio WHERE id_cliente_domicilio = %s LIMIT 1"
+    sql = "SELECT id_cliente FROM cliente_domicilio WHERE id_cliente_domicilio = %s AND anulado = 'No' LIMIT 1"
     with pool.get_connection(base_empresa) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, [id_domicilio])
@@ -44,6 +44,7 @@ def trae_domicilio_completo(
             cd.IDDepartamento,
             d.NombreDepartamento,
             cd.id_zona,
+            cd.id_transporte,
             z.nombre_zona,
             cd.id_cliente,
             cd.anulado,
@@ -76,21 +77,17 @@ def trae_domicilio_completo(
 def alta_domicilio_relay(base_empresa: str, p: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
     h_desde = f"{str_or_default(p.get('horaDesde'), '00')}:{str_or_default(p.get('minutoDesde'), '00')}:00"
     h_hasta = f"{str_or_default(p.get('horaHasta'), '00')}:{str_or_default(p.get('minutoHasta'), '00')}:00"
-    id_cli = p.get("idCliente")
-    try:
-        id_cliente = float(id_cli) if id_cli is not None else None
-    except (TypeError, ValueError):
-        id_cliente = None
+    id_cliente = to_int_or_none(p.get("idCliente"))
     if id_cliente is None:
         return {}, "id_cliente_invalido"
 
     sql = """
         INSERT INTO cliente_domicilio (
             Calle, NroCalle, Dpto, IDDistrito, CodProvincia, IDDepartamento,
-            id_zona, id_cliente, hora_desde, hora_hasta,
+            id_zona, id_cliente, id_transporte, hora_desde, hora_hasta,
             periodicidad_visita_vendedor, visita_vendedor_valor, anulado
         ) VALUES (
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'No'
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'No'
         )
     """
     params = [
@@ -102,6 +99,7 @@ def alta_domicilio_relay(base_empresa: str, p: Dict[str, Any]) -> Tuple[Dict[str
         to_int_or_none(p.get("departamentoCliente")),
         to_int_or_none(p.get("zonaCliente")),
         id_cliente,
+        to_int_or_none(p.get("idTransporte")),
         h_desde,
         h_hasta,
         str_or_default(p.get("visitaVendedor"), "No"),
@@ -119,23 +117,8 @@ def edita_domicilio_relay(base_empresa: str, p: Dict[str, Any]) -> Tuple[Dict[st
     id_dom = to_int_or_none(p.get("idClienteDom"))
     if id_dom is None:
         return {}, "id_domicilio_invalido"
-    h_desde = f"{str_or_default(p.get('horaDesdeEd'), '00')}:{str_or_default(p.get('minutoDesdeEd'), '00')}:00"
-    h_hasta = f"{str_or_default(p.get('horaHastaEd'), '00')}:{str_or_default(p.get('minutoHastaEd'), '00')}:00"
-    sql = """
-        UPDATE cliente_domicilio SET
-            Calle = %s,
-            NroCalle = %s,
-            Dpto = %s,
-            IDDistrito = %s,
-            CodProvincia = %s,
-            IDDepartamento = %s,
-            id_zona = %s,
-            hora_desde = %s,
-            hora_hasta = %s,
-            periodicidad_visita_vendedor = %s,
-            visita_vendedor_valor = %s
-        WHERE id_cliente_domicilio = %s
-    """
+    cambios = ["Calle = %s", "NroCalle = %s", "Dpto = %s", "IDDistrito = %s",
+               "CodProvincia = %s", "IDDepartamento = %s", "id_zona = %s"]
     params = [
         str_or_default(p.get("calleClienteEd"), "-"),
         str_or_default(p.get("numeroClienteEd"), "-"),
@@ -144,12 +127,28 @@ def edita_domicilio_relay(base_empresa: str, p: Dict[str, Any]) -> Tuple[Dict[st
         to_int_or_none(p.get("provinciaClienteEd")),
         to_int_or_none(p.get("departamentoClienteEd")),
         to_int_or_none(p.get("zonaClienteEd")),
-        h_desde,
-        h_hasta,
-        str_or_default(p.get("visitaVendedorEd"), "No"),
-        str_or_default(p.get("intervaloVisitaEd"), "No"),
-        id_dom,
     ]
+    if "idTransporteEd" in p:
+        cambios.append("id_transporte = %s")
+        params.append(to_int_or_none(p.get("idTransporteEd")))
+    if "horaDesdeEd" in p or "minutoDesdeEd" in p:
+        cambios.append("hora_desde = %s")
+        params.append(
+            f"{str_or_default(p.get('horaDesdeEd'), '00')}:{str_or_default(p.get('minutoDesdeEd'), '00')}:00"
+        )
+    if "horaHastaEd" in p or "minutoHastaEd" in p:
+        cambios.append("hora_hasta = %s")
+        params.append(
+            f"{str_or_default(p.get('horaHastaEd'), '00')}:{str_or_default(p.get('minutoHastaEd'), '00')}:00"
+        )
+    if "visitaVendedorEd" in p:
+        cambios.append("periodicidad_visita_vendedor = %s")
+        params.append(str_or_default(p.get("visitaVendedorEd"), "No"))
+    if "intervaloVisitaEd" in p:
+        cambios.append("visita_vendedor_valor = %s")
+        params.append(str_or_default(p.get("intervaloVisitaEd"), "No"))
+    sql = "UPDATE cliente_domicilio SET " + ", ".join(cambios) + " WHERE id_cliente_domicilio = %s AND anulado = 'No'"
+    params.append(id_dom)
     pool = get_mysql_pool()
     with pool.get_connection(base_empresa) as conn:
         cursor = conn.cursor()
@@ -189,3 +188,4 @@ def _json_safe(item: Dict[str, Any]) -> Dict[str, Any]:
         elif isinstance(v, bytes):
             item[k] = v.decode("utf-8", errors="replace")
     return item
+

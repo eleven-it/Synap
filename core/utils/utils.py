@@ -116,6 +116,13 @@ APPS_MENU = [
                 "seccion": _("Comprobantes"),
                 "items": [
                     {
+                        "label": _("Comprobantes"),
+                        "url": "ecom:mayoristapp_comprobantes_cartera",
+                        "icon": "receipt_long",
+                        "permission": ["ecom.comprobantes.ver", "ecom.pedidos.ver", "ecom.ctacte.ver"],
+                        "menu_item_id": "ventas_cb_comprobantes_cartera",
+                    },
+                    {
                         "label": _("Presupuestos"),
                         "url": "ventas:presupuesto_list",
                         "icon": "description",
@@ -1960,3 +1967,4 @@ def get_user_empresa(request):
     Alias de get_empresa_actual para mantener compatibilidad con código existente
     """
     return get_empresa_actual(request)
+

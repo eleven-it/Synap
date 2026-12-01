@@ -23,7 +23,8 @@ from reportlab.graphics import renderPDF
 from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 
-TIPOS_PDF = frozenset(("FA", "FB", "FC", "FM", "FE", "NCA", "NCB", "NCC", "NCM", "NCE", "REC"))
+TIPOS_PDF = frozenset(("FA", "FB", "FC", "FM", "FE", "NCA", "NCB", "NCC", "NCM", "NCE",
+                      "NDA", "NDB", "NDC", "NDM", "NDE", "REC"))
 AZUL = colors.HexColor("#08336d")
 
 
@@ -101,7 +102,8 @@ def _p(value, style):
 
 
 _TIPO_ARCA = {"FA": 1, "FB": 6, "FC": 11, "FM": 51,
-              "NCA": 3, "NCB": 8, "NCC": 13, "NCM": 53}
+              "NCA": 3, "NCB": 8, "NCC": 13, "NCM": 53,
+              "NDA": 2, "NDB": 7, "NDC": 12, "NDM": 52}
 
 
 def _qr_fiscal(tipo: str, numero: str, cab: dict, empresa: dict, cliente: dict):
@@ -149,7 +151,8 @@ def generar_pdf_comprobante_cliente(tipo: str, numero: str, datos: dict, empresa
     """Diseño de consulta basado en comprobantes administraNET, sin inventar datos fiscales."""
     cab = datos["cabecera"]
     rows = datos["renglones"]
-    titulo = "RECIBO" if tipo == "REC" else "NOTA DE CRÉDITO" if tipo.startswith("NC") else "FACTURA"
+    titulo = ("RECIBO" if tipo == "REC" else "NOTA DE CRÉDITO" if tipo.startswith("NC")
+              else "NOTA DE DÉBITO" if tipo.startswith("ND") else "FACTURA")
     qr_url = _qr_fiscal(tipo, numero, cab, empresa, cliente)
     salida = BytesIO()
     doc = SimpleDocTemplate(salida, pagesize=A4, leftMargin=31, rightMargin=31,
