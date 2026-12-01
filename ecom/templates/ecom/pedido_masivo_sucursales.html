@@ -224,7 +224,7 @@
         </div>
         <div x-show="formaEntrega === 'Transporte' && sucursales.length" x-cloak :style="modoSimple ? 'order: 5' : ''" class="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-700">
           <p class="text-xs font-semibold mb-2">Transporte por domicilio</p>
-          <template x-for="s in sucursales" :key="s.id_cliente_domicilio">
+          <template x-for="s in sucursalesVisibles" :key="s.id_cliente_domicilio">
             <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center mb-2">
               <span class="text-xs" x-text="s.nombre || s.etiqueta"></span>
               <select :aria-label="`Transporte para ${s.nombre || s.etiqueta}`"
@@ -514,6 +514,29 @@
                   class="inline-flex min-h-10 items-center gap-1 rounded-lg bg-sky-600 px-3 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
             <span class="material-icons text-base" aria-hidden="true">add_circle_outline</span> Buscar y agregar artículos
           </button>
+        </div>
+        <div x-show="sucursales.length > 1" x-cloak class="mt-3 border-t border-slate-100 pt-3 dark:border-slate-700">
+          <details class="relative inline-block" @click.outside="$el.open = false">
+            <summary class="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-sky-300 px-3 text-sm font-semibold text-sky-800 dark:border-sky-700 dark:text-sky-200"
+                     x-text="'Sucursales a cargar: ' + sucursalesVisibles.length + ' de ' + sucursales.length"></summary>
+            <div class="absolute left-0 top-full z-50 mt-1 max-h-72 w-80 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-600 dark:bg-slate-800">
+              <div class="mb-2 flex items-center justify-between gap-2">
+                <strong class="text-sm text-slate-900 dark:text-slate-100">Mostrar columnas</strong>
+                <button type="button" @click="mostrarTodasSucursales()" class="text-xs font-semibold text-sky-700 dark:text-sky-300">Todas</button>
+              </div>
+              <p class="mb-2 text-xs text-slate-500 dark:text-slate-400">Todas están marcadas al abrir el pedido. Las que ya tienen cantidades deben seguir visibles.</p>
+              <template x-for="s in sucursales" :key="'visible-' + s.id_cliente_domicilio">
+                <label class="flex min-h-10 items-center gap-2 border-t border-slate-100 py-1 text-sm text-slate-800 dark:border-slate-700 dark:text-slate-100">
+                  <input type="checkbox" class="h-4 w-4 accent-sky-600"
+                         :checked="!sucursalesOcultas[String(s.id_cliente_domicilio)]"
+                         :disabled="guardadosPendientes || sucursalTieneCantidad(s.id_cliente_domicilio)"
+                         @change="cambiarSucursalVisible(s.id_cliente_domicilio, $event.target.checked); $event.target.checked = !sucursalesOcultas[String(s.id_cliente_domicilio)]">
+                  <span class="min-w-0 flex-1 truncate" :title="etiquetaSucursalCompleta(s)" x-text="'Suc ' + nroSucursal(s) + ' · ' + (s.nombre || s.etiqueta || '')"></span>
+                  <small x-show="sucursalTieneCantidad(s.id_cliente_domicilio)" class="shrink-0 text-xs text-emerald-700 dark:text-emerald-300">Con carga</small>
+                </label>
+              </template>
+            </div>
+          </details>
         </div>
         <div x-show="catalogoMasivoAbierto" x-cloak class="mt-3 border-t border-slate-200 pt-3 dark:border-slate-700">
           <div class="flex flex-wrap items-center gap-2">
@@ -830,7 +853,7 @@
               <table class="pm-ztable pm-ztable-mid">
                 <thead>
                   <tr>
-                    <template x-for="(s, si) in sucursales" :key="s.id_cliente_domicilio">
+                    <template x-for="(s, si) in sucursalesVisibles" :key="s.id_cliente_domicilio">
                       <th class="pm-c-suc pm-zhead pm-zhead-suc cursor-pointer select-none"
                           role="button"
                           tabindex="0"
@@ -850,7 +873,7 @@
               <table class="pm-ztable pm-ztable-mid">
                 <tbody>
                 <tr class="pm-zrow pm-zrow-buscador" aria-hidden="true">
-                  <template x-for="s in sucursales" :key="'nb-' + s.id_cliente_domicilio">
+                  <template x-for="s in sucursalesVisibles" :key="'nb-' + s.id_cliente_domicilio">
                     <td class="pm-c-suc">
                       <span class="pm-qty-placeholder block h-8"></span>
                     </td>
@@ -861,7 +884,7 @@
                       x-show="coincideBusquedaTabla(art)"
                       :class="filaResaltadaId === art.id_articulo ? 'pm-fila-resaltada' : ''"
                       :data-pm-fila="art.id_articulo">
-                    <template x-for="(s, si) in sucursales" :key="art.id_articulo + '-' + s.id_cliente_domicilio">
+                    <template x-for="(s, si) in sucursalesVisibles" :key="art.id_articulo + '-' + s.id_cliente_domicilio">
                       <td class="pm-c-suc">
                         <input type="number" min="0" step="0.001" inputmode="decimal"
                                :data-pm-qty="art.id_articulo + ':' + s.id_cliente_domicilio"
@@ -941,7 +964,7 @@
           </div>
           <div class="pm-totales-mid" x-ref="pmTotalesMid">
             <div class="pm-totales-mid-inner" x-ref="pmTotalesMidInner">
-              <template x-for="(s, si) in sucursales" :key="'totbar-' + s.id_cliente_domicilio">
+              <template x-for="(s, si) in sucursalesVisibles" :key="'totbar-' + s.id_cliente_domicilio">
                 <div class="pm-totales-suc">
                   <span class="pm-tot-qty"
                         x-text="sumaColumnaSucursal(s.id_cliente_domicilio)"></span>
@@ -1164,9 +1187,9 @@
           {# Modo masivo móvil: acordeón por sucursal (primera abierta por defecto) #}
           <template x-if="!modoSimple">
             <div class="space-y-2">
-              <template x-for="(s, si) in sucursales" :key="'acc-' + s.id_cliente_domicilio">
+              <template x-for="(s, si) in sucursalesVisibles" :key="'acc-' + s.id_cliente_domicilio">
             <details class="pm-accordion-item group rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800"
-                     x-data="{ abierto: si === 0 || sucursales.length === 1 }"
+                     x-data="{ abierto: si === 0 || sucursalesVisibles.length === 1 }"
                      :open="abierto"
                      @toggle="abierto = $event.target.open">
               <summary class="pm-accordion-summary flex list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100"
@@ -1660,6 +1683,14 @@
 
 {{ bootstrap|json_script:"pm-bootstrap" }}
 
-<style>[x-cloak]{display:none!important}</style>
-<script type="module" src="{% static 'ecom/js/pedido_masivo_app.mjs' %}?v=masivo56"></script>
+<style>
+[x-cloak]{display:none!important}
+@media (min-width: 1024px) {
+  .pm-matrix-viewport:not(.pm-simple-mode) { height: auto !important; min-height: calc(100dvh - 8rem); overflow: visible; }
+  .pm-matrix-viewport:not(.pm-simple-mode) > div { height: auto !important; }
+  .pm-matrix-viewport:not(.pm-simple-mode) .pm-order-body { flex: 0 0 auto; }
+  .pm-matrix-viewport:not(.pm-simple-mode) .pm-matrix-desktop { flex: 0 0 auto; height: clamp(22rem, 57dvh, 38rem); }
+}
+</style>
+<script type="module" src="{% static 'ecom/js/pedido_masivo_app.mjs' %}?v=masivo57"></script>
 {% endblock %}
