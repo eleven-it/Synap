@@ -12,8 +12,8 @@ def mayoristapp_listado_urlpatterns():
     """Genera urlpatterns para shells F1/F2."""
     patterns = [
         path("mayoristapp/cartera/saldos/", SaldosClientesMayoristappView.as_view(), name="mayoristapp_saldos_clientes"),
-        path("mayoristapp/portal/<slug:slug>/pdf/", CarteraReportePDFView.as_view(), name="mayoristapp_cartera_pdf"),
         path("mayoristapp/portal/comprobante/pdf/", ComprobanteClientePDFView.as_view(), name="mayoristapp_comprobante_cliente_pdf"),
+        path("mayoristapp/portal/<slug:slug>/pdf/", CarteraReportePDFView.as_view(), name="mayoristapp_cartera_pdf"),
         path(
             "mayoristapp/cobranzas-cartera/",
             CobranzasCarteraMayoristappView.as_view(),
