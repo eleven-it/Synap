@@ -87,7 +87,8 @@ test('todas las sucursales se ven por defecto y ocultar una con carga no borra c
   assert.equal(app.celdas['1:20'], '3');
   assert.equal(app.puedeConfirmar, false);
   app.guardadosPendientes = 1;
-  assert.equal(app.cambiarSucursalVisible(10, false), false);
+  assert.equal(app.cambiarSucursalVisible(10, false), true);
+  assert.equal(app.sucursalesVisibles.length, 0);
 });
 
 test('deseleccionar todas oculta incluso las sucursales con carga y permite restaurarlas', () => {
@@ -103,7 +104,19 @@ test('deseleccionar todas oculta incluso las sucursales con carga y permite rest
   assert.equal(app.cambiarSucursalVisible(20, true), true);
   assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [20]);
   app.guardadosPendientes = 1;
-  assert.equal(app.deseleccionarTodasSucursales(), false);
+  assert.equal(app.deseleccionarTodasSucursales(), true);
+  assert.equal(app.sucursalesVisibles.length, 0);
+});
+
+test('tras deseleccionar todas, alternar una sucursal la muestra y vuelve a ocultarla', () => {
+  const app = appMasivo();
+  app.deseleccionarTodasSucursales();
+  assert.equal(app.alternarSucursalVisible(20), true);
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [20]);
+  assert.equal(app.alternarSucursalVisible(20), true);
+  assert.equal(app.sucursalesVisibles.length, 0);
+  app.mostrarTodasSucursales();
+  assert.deepEqual(app.sucursalesVisibles.map((s) => s.id_cliente_domicilio), [10, 20]);
 });
 
 test('ver todos carga la marca elegida y la búsqueda rápida conserva su listado completo', async () => {
