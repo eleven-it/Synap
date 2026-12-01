@@ -117,6 +117,7 @@ function pedidoMasivoCore() {
     /** true = abriendo PED (cod_mov); false = abriendo borrador/draft. */
     abriendoEsPedido: false,
     guardadoChip: '',
+    guardadosPendientes: 0,
     confirmando: false,
     confirmProgreso: null,
     anulando: false,
@@ -194,6 +195,7 @@ function pedidoMasivoCore() {
     dialogInputError: '',
     // Catálogo completo en matriz (Mostrar/Ocultar todos).
     catalogoDesplegado: false,
+    catalogoMasivoAbierto: false,
     articulosSeleccionados: {},
     filtrosAvanzadosAbiertos: false,
     facetasCatalogo: { marcas: [], rubros: [], subrubros: [] },
@@ -370,7 +372,7 @@ function pedidoMasivoCore() {
       return this.esBorradorEditable && !this.pedidoSoloConsulta && !this.readonly;
     },
     get puedeConfirmar() {
-      return Boolean(this.draftId && this.matrizEditable);
+      return Boolean(this.draftId && this.matrizEditable && !this.guardadosPendientes);
     },
     get puedeToggleCatalogo() {
       return Boolean(this.matrizEditable && this.idCliente && this.draftId);
@@ -1003,6 +1005,11 @@ function pedidoMasivoCore() {
       return { status: r.status, fin };
     },
     aplicarMatriz(m) {
+      if (this.draftId !== m.draft_id) {
+        this.catalogoMasivoAbierto = false;
+        this.articulosBusqueda = [];
+        this._limpiarSeleccionArticulos();
+      }
       this.draftId = m.draft_id;
       this.draftEstado = m.estado || 'borrador';
       this.idCliente = m.id_cliente;
@@ -1063,6 +1070,7 @@ function pedidoMasivoCore() {
         precio_lista1: Number(a.precio_lista1 || 0),
         porcentaje_descuento: Number(a.porcentaje_descuento || 0),
         alicuota_iva: Number(a.alicuota_iva ?? 21),
+        impuesto_interno_pct: Number(a.impuesto_interno_pct || 0),
         multiplo_cantidad_vta: Number(a.multiplo_cantidad_vta || 0),
         multiplo_empaque: Number(a.multiplo_empaque || multiploEmpaque(a)),
         stock_disponible_packs: a.stock_disponible_packs != null && a.stock_disponible_packs !== undefined
@@ -1951,7 +1959,9 @@ function pedidoMasivoCore() {
       }
     },
     async cargarMasGaleriaSimple() {
-      if (!this.modoSimple || this.vistaCatalogoSimple !== 'galeria' || !this.hayMasGaleriaSimple || this.cargandoArt) return;
+      if (!(this.modoSimple && this.vistaCatalogoSimple === 'galeria')
+          && !this.catalogoMasivoAbierto) return;
+      if (!this.hayMasGaleriaSimple || this.cargandoArt) return;
       const pagina = this.paginaGaleriaSimple + 1;
       await this._fetchArticulos({ q: this.qArt.trim(), todos: true, tam: 24, pagina, append: true });
       this.cerrarPanelArt();
@@ -2004,7 +2014,23 @@ function pedidoMasivoCore() {
       this.catalogoDesplegado = false;
       this.paginaGaleriaSimple = 1;
       await this._fetchArticulos({ q: this.qArt.trim(), todos: true,
-        tam: this.modoSimple && this.vistaCatalogoSimple === 'galeria' ? 24 : 5000 });
+        tam: this.modoSimple && this.vistaCatalogoSimple !== 'galeria' ? 5000 : 24 });
+    },
+    async abrirCatalogoMasivo() {
+      if (this.modoSimple || !this.draftId || !this.matrizEditable) return;
+      this.catalogoMasivoAbierto = true;
+      if (!this.articulosBusqueda.length) await this.listarTodosArticulos();
+    },
+    cerrarCatalogoMasivo() {
+      this.catalogoMasivoAbierto = false;
+      this.cerrarPanelArt();
+    },
+    async cambiarVistaCatalogoMasivo(vista) {
+      if (this.modoSimple || !['lista', 'galeria'].includes(vista)) return;
+      this.vistaCatalogoSimple = vista;
+      this.catalogoMasivoAbierto = true;
+      this.paginaGaleriaSimple = 1;
+      await this._fetchArticulos({ q: this.qArt.trim(), todos: true, tam: 24 });
     },
     /** Espacio: marca/desmarca el ítem resaltado del dropdown. */
     onSpaceArt() {
@@ -2014,6 +2040,11 @@ function pedidoMasivoCore() {
     },
     async toggleCatalogo() {
       if (!this.puedeToggleCatalogo) return;
+      if (!this.modoSimple) {
+        if (this.catalogoMasivoAbierto) this.cerrarCatalogoMasivo();
+        else await this.abrirCatalogoMasivo();
+        return;
+      }
       if (this.catalogoDesplegado) {
         await this.ocultarTodosSinCantidad();
       } else {
@@ -2128,6 +2159,7 @@ function pedidoMasivoCore() {
         this.artBusquedaHecha = false;
         this._limpiarSeleccionArticulos();
         this.cerrarPanelArt();
+        if (!this.modoSimple) this.catalogoMasivoAbierto = false;
         if (ultimoAgregado != null) {
           this.focusPrimeraCantidad(ultimoAgregado);
         } else {
@@ -2232,33 +2264,41 @@ function pedidoMasivoCore() {
         return false;
       }
       this._marcarCeldaInvalida(idArt, idDom, false);
-      const { data } = await this.postJson(this.urls.celda, {
-        draft_id: this.draftId,
-        id_articulo: idArt,
-        id_cliente_domicilio: idDom,
-        cantidad_packs: val === '' ? 0 : val,
-      });
-      if (!data.ok) {
-        if (data.code === 'multiplo_empaque' || /empaquetado/i.test(data.error || '')) {
-          const mult = Number(data.multiplo_empaque || multiplo);
+      this.guardadosPendientes += 1;
+      this.guardadoChip = 'Guardando…';
+      try {
+        const { data } = await this.postJson(this.urls.celda, {
+          draft_id: this.draftId,
+          id_articulo: idArt,
+          id_cliente_domicilio: idDom,
+          cantidad_packs: val === '' ? 0 : val,
+        });
+        if (!data.ok) {
           this.celdas[key] = prev;
-          this._marcarCeldaInvalida(idArt, idDom, true);
-          this._mostrarModalMultiploCelda(idArt, idDom, qtyNum, mult);
           this.marcarTotalesEstimados();
+          if (data.code === 'multiplo_empaque' || /empaquetado/i.test(data.error || '')) {
+            const mult = Number(data.multiplo_empaque || multiplo);
+            this._marcarCeldaInvalida(idArt, idDom, true);
+            this._mostrarModalMultiploCelda(idArt, idDom, qtyNum, mult);
+            return false;
+          }
+          this.mostrarAviso(data.error || 'Error al guardar', 'error');
           return false;
         }
-        this.mostrarAviso(data.error || 'Error al guardar', 'error');
-        if (this.modoSimple) {
-          this.celdas[key] = prev;
-          this.marcarTotalesEstimados();
-        }
+        if (data.celda && data.celda.eliminada) delete this.celdas[key];
+        else if (data.celda) this.celdas[key] = data.celda.cantidad_packs;
+        this.flashGuardado();
+        this.marcarTotalesEstimados();
+        return true;
+      } catch {
+        this.celdas[key] = prev;
+        this.marcarTotalesEstimados();
+        this.mostrarAviso('No se pudo guardar la cantidad. Volvé a intentar.', 'error');
         return false;
+      } finally {
+        this.guardadosPendientes -= 1;
+        if (!this.guardadosPendientes && this.guardadoChip === 'Guardando…') this.guardadoChip = '';
       }
-      if (data.celda && data.celda.eliminada) delete this.celdas[key];
-      else if (data.celda) this.celdas[key] = data.celda.cantidad_packs;
-      this.flashGuardado();
-      this.marcarTotalesEstimados();
-      return true;
     },
     async onPrecioFila(idArt, raw) {
       if (this.readonly || !this.matrizEditable || !this.puedeEditarPrecioLinea) return;
@@ -2266,16 +2306,26 @@ function pedidoMasivoCore() {
       const val = String(raw || '').trim();
       const precio = val === '' ? 0 : Number(val);
       const art = this.articulos.find((a) => Number(a.id_articulo) === Number(idArt));
+      const anterior = art?.precio_unitario_neto;
       if (art) art.precio_unitario_neto = precio;
       this.marcarTotalesEstimados();
-      const { data } = await this.postJson(this.urls.precio_fila, {
-        draft_id: this.draftId,
-        id_articulo: idArt,
-        precio_unitario_neto: val === '' ? 0 : val,
-      });
-      if (!data.ok) { this.mostrarAviso(data.error || 'No se pudo guardar el precio.', 'error'); return; }
-      if (data.matriz) this.aplicarMatriz(data.matriz);
-      this.flashGuardado();
+      this.guardadosPendientes += 1;
+      try {
+        const { data } = await this.postJson(this.urls.precio_fila, {
+          draft_id: this.draftId,
+          id_articulo: idArt,
+          precio_unitario_neto: val === '' ? 0 : val,
+        });
+        if (!data.ok) throw new Error(data.error || 'No se pudo guardar el precio.');
+        if (data.matriz) this.aplicarMatriz(data.matriz);
+        this.flashGuardado();
+      } catch (error) {
+        if (art) art.precio_unitario_neto = anterior;
+        this.marcarTotalesEstimados();
+        this.mostrarAviso(error.message || 'No se pudo guardar el precio.', 'error');
+      } finally {
+        this.guardadosPendientes -= 1;
+      }
     },
     _filaTieneCantidad(art) {
       for (const s of this.sucursales || []) {
@@ -2310,31 +2360,52 @@ function pedidoMasivoCore() {
       if (!this.draftId || !this.urls.descuento_fila) return;
       const val = String(raw || '').trim();
       const pct = val === '' ? 0 : Number(val);
+      const anterior = this.descuentosFila[String(idArt)];
       this.descuentosFila[idArt] = pct;
       this.descuentosFila[String(idArt)] = pct;
       this.marcarTotalesEstimados();
-      const { data } = await this.postJson(this.urls.descuento_fila, {
-        draft_id: this.draftId,
-        id_articulo: idArt,
-        porcentaje_descuento: val === '' ? 0 : val,
-      });
-      if (!data.ok) { this.mostrarAviso(data.error || 'No se pudo guardar el descuento.', 'error'); return; }
-      if (data.matriz) this.aplicarMatriz(data.matriz);
-      this.flashGuardado();
+      this.guardadosPendientes += 1;
+      try {
+        const { data } = await this.postJson(this.urls.descuento_fila, {
+          draft_id: this.draftId,
+          id_articulo: idArt,
+          porcentaje_descuento: val === '' ? 0 : val,
+        });
+        if (!data.ok) throw new Error(data.error || 'No se pudo guardar el descuento.');
+        if (data.matriz) this.aplicarMatriz(data.matriz);
+        this.flashGuardado();
+      } catch (error) {
+        if (anterior === undefined) delete this.descuentosFila[String(idArt)];
+        else this.descuentosFila[String(idArt)] = anterior;
+        this.marcarTotalesEstimados();
+        this.mostrarAviso(error.message || 'No se pudo guardar el descuento.', 'error');
+      } finally {
+        this.guardadosPendientes -= 1;
+      }
     },
     async onDescPie(raw) {
       if (this.readonly || !this.matrizEditable || !this.puedeEditarDescPie) return;
       if (!this.draftId || !this.urls.descuento_pie) return;
       const val = String(raw || '').trim();
+      const anterior = this.descPiePct;
       this.descPiePct = val === '' ? 0 : Number(val);
       this.marcarTotalesEstimados();
-      const { data } = await this.postJson(this.urls.descuento_pie, {
-        draft_id: this.draftId,
-        desc_pie_pct: val === '' ? 0 : val,
-      });
-      if (!data.ok) { this.mostrarAviso(data.error || 'No se pudo guardar el descuento de pie.', 'error'); return; }
-      if (data.matriz) this.aplicarMatriz(data.matriz);
-      this.flashGuardado();
+      this.guardadosPendientes += 1;
+      try {
+        const { data } = await this.postJson(this.urls.descuento_pie, {
+          draft_id: this.draftId,
+          desc_pie_pct: val === '' ? 0 : val,
+        });
+        if (!data.ok) throw new Error(data.error || 'No se pudo guardar el descuento de pie.');
+        if (data.matriz) this.aplicarMatriz(data.matriz);
+        this.flashGuardado();
+      } catch (error) {
+        this.descPiePct = anterior;
+        this.marcarTotalesEstimados();
+        this.mostrarAviso(error.message || 'No se pudo guardar el descuento de pie.', 'error');
+      } finally {
+        this.guardadosPendientes -= 1;
+      }
     },
     /** Pie en modo estimado (FE). No dispara preview servidor. */
     marcarTotalesEstimados() {
@@ -2477,10 +2548,15 @@ function pedidoMasivoCore() {
       this.articulosBusqueda = [];
       this.artBusquedaHecha = false;
       this.cargandoArt = false;
+      this.hayMasGaleriaSimple = false;
     },
     async buscarArticulos() {
       if (!this.idCliente || !this.urls.articulos) return;
       const q = (this.qArt || '').trim();
+      if (!this.modoSimple && this.catalogoMasivoAbierto && q.length >= 2) {
+        await this._fetchArticulos({ q, todos: false, tam: 24 });
+        return;
+      }
       if (this.modoSimple && this.vistaCatalogoSimple === 'galeria') {
         this.paginaGaleriaSimple = 1;
         await this._fetchArticulos({ q, todos: true, tam: 24 });
@@ -2509,7 +2585,7 @@ function pedidoMasivoCore() {
       this.qArt = '';
       this.paginaGaleriaSimple = 1;
       await this._fetchArticulos({ q: '', todos: true,
-        tam: this.modoSimple && this.vistaCatalogoSimple === 'galeria' ? 24 : 5000 });
+        tam: this.modoSimple && this.vistaCatalogoSimple !== 'galeria' ? 5000 : 24 });
     },
     async _fetchArticulos({ q = '', todos = false, tam = 20, pagina = 1, append = false } = {}) {
       if (!this.idCliente || !this.urls.articulos) return;
@@ -2544,9 +2620,9 @@ function pedidoMasivoCore() {
         }
         const items = (data.items || []).map((it) => this._mapArticuloItem(it));
         this.articulosBusqueda = append ? [...this.articulosBusqueda, ...items] : items;
-        if (this.modoSimple && this.vistaCatalogoSimple === 'galeria') {
+        if (tam === 24 && (this.catalogoMasivoAbierto || this.vistaCatalogoSimple === 'galeria')) {
           this.paginaGaleriaSimple = pagina;
-          this.hayMasGaleriaSimple = items.length === 24;
+          this.hayMasGaleriaSimple = items.length === tam;
         }
         this.idxArt = 0;
         this.artBusquedaHecha = true;
@@ -2948,6 +3024,10 @@ function pedidoMasivoCore() {
     },
     async confirmarLote() {
       if (!this.draftId || !this.urls.confirmar || this.confirmando) return;
+      if (this.guardadosPendientes) {
+        this.mostrarAviso('Esperá a que terminen de guardarse las cantidades.', 'warning');
+        return;
+      }
       if (this.pedidoSoloConsulta) {
         this.mostrarAviso('Este pedido no es editable (en producción o anulado). Solo consulta.', 'warning');
         return;
