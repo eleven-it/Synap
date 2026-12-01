@@ -44,6 +44,24 @@ test('pedido masivo abre catálogo acotado y agrega selección a la matriz', asy
   assert.equal(app.cantidadSeleccionados, 0);
 });
 
+test('los tildados en el buscador de escritorio se agregan aunque el desplegable se cierre', async () => {
+  const app = appMasivo();
+  app.panelArt = true;
+  app.articulosBusqueda = [
+    { id_articulo: 11, nombre: 'Media azul', precio_unitario_neto: 100 },
+    { id_articulo: 12, nombre: 'Media negra', precio_unitario_neto: 100 },
+  ];
+  app.focusPrimeraCantidad = () => {};
+  app.cerrarPanelArt = () => { app.panelArt = false; };
+  app.toggleSeleccionArticulo(app.articulosBusqueda[0]);
+  app.toggleSeleccionArticulo(app.articulosBusqueda[1]);
+  app.cerrarPanelArt();
+  assert.equal(app.cantidadSeleccionados, 2);
+  await app.agregarSeleccionados();
+  assert.deepEqual(app.articulos.map((art) => art.id_articulo), [11, 12]);
+  assert.equal(app.cantidadSeleccionados, 0);
+});
+
 test('pedido masivo guarda por sucursal y bloquea confirmación hasta terminar', async () => {
   const app = appMasivo();
   app.articulos = [{ id_articulo: 1, multiplo_empaque: 1 }];

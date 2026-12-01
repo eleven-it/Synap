@@ -505,7 +505,11 @@
                aria-label="Selección de artículos para el pedido masivo">
         <div class="flex flex-wrap items-center gap-2">
           <strong class="mr-auto text-sm text-slate-900 dark:text-slate-100">Artículos del pedido</strong>
-          <span class="text-xs text-slate-600 dark:text-slate-300" x-text="articulos.length + ' en la matriz'"></span>
+          <span class="text-xs text-slate-600 dark:text-slate-300" aria-live="polite" x-text="articulos.length + ' en la matriz'"></span>
+          <button type="button" x-show="cantidadSeleccionados > 0" x-cloak
+                  @click.stop="agregarSeleccionados()" :disabled="!matrizEditable"
+                  class="inline-flex min-h-10 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  x-text="'Agregar ' + cantidadSeleccionados + ' seleccionados a la matriz'"></button>
           <button type="button" @click="abrirCatalogoMasivo()" :disabled="!matrizEditable"
                   class="inline-flex min-h-10 items-center gap-1 rounded-lg bg-sky-600 px-3 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
             <span class="material-icons text-base" aria-hidden="true">add_circle_outline</span> Buscar y agregar artículos
