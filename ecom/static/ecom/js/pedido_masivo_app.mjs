@@ -88,6 +88,7 @@ function pedidoMasivoCore() {
     sucursales: [],
     sucursalesOcultas: {},
     articulos: [],
+    eliminandoFilaId: null,
     celdas: {},
     celdasInvalidas: {},
     descuentosFila: {},
@@ -2290,9 +2291,24 @@ function pedidoMasivoCore() {
         return `Sucursal ${k}: ${texto}`;
       });
     },
+    solicitarEliminarFila(art) {
+      if (!this.matrizEditable || this.eliminandoFilaId) return;
+      const id = Number(art?.id_articulo);
+      if (!id || !(this.articulos || []).some((a) => Number(a.id_articulo) === id)) return;
+      const nombre = art.nombre || art.descripcion || art.id_manual || `#${id}`;
+      this.abrirDialogo('eliminar_fila', {
+        titulo: 'Eliminar renglón',
+        mensaje: `¿Desea eliminar este renglón? ${nombre}. Se quitarán sus cantidades de todas las sucursales.`,
+        confirmarTexto: 'Eliminar renglón',
+        cancelarTexto: 'Conservar renglón',
+        variante: 'danger',
+        onConfirm: () => this.eliminarFila(id),
+      });
+    },
     async eliminarFila(idArt) {
       const id = Number(idArt);
-      if (!id) return;
+      if (!id || !this.matrizEditable || this.eliminandoFilaId) return false;
+      this.eliminandoFilaId = id;
       this.error = '';
       if (this.catalogoDesplegado) this.catalogoDesplegado = false;
       const quitarLocal = () => {
@@ -2306,21 +2322,40 @@ function pedidoMasivoCore() {
         }
         this.marcarTotalesEstimados();
       };
-      if (!this.draftId || !this.urls.eliminar_fila) {
+      try {
+        // Al pulsar el botón, el blur del input puede estar guardando su cantidad.
+        // Esperar ese guardado evita que una respuesta tardía recree la fila borrada.
+        for (let i = 0; this.guardadosPendientes && i < 200; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        if (this.guardadosPendientes) {
+          this.mostrarAviso('Todavía se están guardando cantidades. Volvé a intentar.', 'error');
+          return false;
+        }
+        if (!this.draftId || !this.urls.eliminar_fila) {
+          quitarLocal();
+          return true;
+        }
+        const { data } = await this.postJson(this.urls.eliminar_fila, {
+          draft_id: this.draftId,
+          id_articulo: id,
+        });
+        if (!data.ok) {
+          this.mostrarAviso(data.error || 'No se pudo quitar el artículo.', 'error');
+          return false;
+        }
+        // La respuesta contiene solo artículos persistidos con cantidad. Conservar
+        // los demás renglones agregados en esta sesión y quitar únicamente el elegido.
         quitarLocal();
-        return;
+        if (data.matriz?.estado) this.draftEstado = data.matriz.estado;
+        this.flashGuardado();
+        return true;
+      } catch {
+        this.mostrarAviso('No se pudo quitar el artículo. Volvé a intentar.', 'error');
+        return false;
+      } finally {
+        this.eliminandoFilaId = null;
       }
-      const { data } = await this.postJson(this.urls.eliminar_fila, {
-        draft_id: this.draftId,
-        id_articulo: id,
-      });
-      if (!data.ok) {
-        this.mostrarAviso(data.error || 'No se pudo quitar el artículo.', 'error');
-        return;
-      }
-      if (data.matriz) this.aplicarMatriz(data.matriz);
-      else quitarLocal();
-      this.flashGuardado();
     },
     async onCelda(idArt, idDom, raw) {
       if (this.readonly || !this.matrizEditable) return false;
@@ -2819,14 +2854,18 @@ function pedidoMasivoCore() {
         }
       });
     },
-    onEnterCantidad(idArt, si) {
-      const next = si + 1;
-      if (next < this.sucursalesVisibles.length) {
-        const idDom = this.sucursalesVisibles[next].id_cliente_domicilio;
-        const el = this._qtyInputVisible(idArt, idDom);
-        if (el) { el.focus(); el.select && el.select(); return; }
+    onEnterCantidad(idArt, idDom) {
+      const filas = (this.articulos || []).filter((art) => this.coincideBusquedaTabla(art));
+      const indice = filas.findIndex((art) => Number(art.id_articulo) === Number(idArt));
+      for (let i = indice + 1; i < filas.length; i += 1) {
+        const el = this._qtyInputVisible(filas[i].id_articulo, idDom);
+        if (el && !el.disabled && el.offsetParent !== null) {
+          el.focus();
+          el.select?.();
+          return;
+        }
       }
-      // Fin de línea → buscador de la fila nueva
+      // Fin de columna: volver al buscador para agregar otro artículo.
       this.focusBuscadorArt();
     },
     /**

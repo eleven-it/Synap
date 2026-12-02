@@ -900,7 +900,7 @@
                                :value="celda(art.id_articulo, s.id_cliente_domicilio)"
                                :disabled="!matrizEditable"
                                @change="onCelda(art.id_articulo, s.id_cliente_domicilio, $event.target.value)"
-                               @keydown.enter.prevent="onEnterCantidad(art.id_articulo, si)"/>
+                               @keydown.enter.prevent="onEnterCantidad(art.id_articulo, s.id_cliente_domicilio)"/>
                       </td>
                     </template>
                   </tr>
@@ -941,7 +941,7 @@
                     <td class="pm-c-total text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200" x-text="sumaFila(art.id_articulo)"></td>
                     <td class="pm-c-delete">
                       <button type="button"
-                              @click="eliminarFila(art.id_articulo)"
+                              @click="solicitarEliminarFila(art)"
                               x-show="matrizEditable"
                               class="pm-btn-delete inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 focus:outline-none focus:ring-2 focus:ring-rose-400/50 dark:hover:bg-rose-950/40 dark:text-rose-400"
                               :title="'Quitar ' + (art.id_manual || art.codigo || ('#'+art.id_articulo))"
@@ -1168,7 +1168,7 @@
                            :disabled="!matrizEditable || guardandoCantidadSimple" :aria-label="'Cantidad de ' + art.nombre"></label>
                     <button type="button" @click="guardarCantidadCarrito(art)" :disabled="!matrizEditable || guardandoCantidadSimple"
                             class="pm-simple-save-icon" title="Guardar cantidad" :aria-label="'Guardar cantidad de ' + art.nombre"><span class="material-icons" aria-hidden="true">check</span></button>
-                    <button type="button" @click="eliminarFila(art.id_articulo)" x-show="matrizEditable" title="Quitar artículo" :aria-label="'Quitar ' + art.nombre"><span class="material-icons" aria-hidden="true">delete_outline</span></button>
+                    <button type="button" @click="solicitarEliminarFila(art)" x-show="matrizEditable" title="Quitar artículo" :aria-label="'Quitar ' + art.nombre"><span class="material-icons" aria-hidden="true">delete_outline</span></button>
                   </div>
                 </div>
               </template>
@@ -1216,7 +1216,7 @@
                         </p>
                       </div>
                       <button type="button"
-                              @click="eliminarFila(art.id_articulo)"
+                              @click="solicitarEliminarFila(art)"
                               x-show="matrizEditable"
                               class="pm-btn-delete pm-touch-target inline-flex shrink-0 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:text-rose-400"
                               title="Quitar artículo"
@@ -1530,7 +1530,7 @@
               </label>
               <button type="button" @click="guardarCantidadCarrito(art)" :disabled="!matrizEditable || guardandoCantidadSimple"
                       class="pm-simple-save-icon h-10 rounded-md px-3 text-white disabled:opacity-50" :aria-label="'Guardar cantidad de ' + art.nombre" title="Guardar cantidad"><span class="material-icons text-xl" aria-hidden="true">check</span></button>
-              <button type="button" @click="eliminarFila(art.id_articulo)" x-show="matrizEditable"
+              <button type="button" @click="solicitarEliminarFila(art)" x-show="matrizEditable"
                       class="ml-auto inline-flex h-9 items-center gap-1 rounded-md border border-rose-200 px-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
                 <span class="material-icons text-base" aria-hidden="true">delete_outline</span> Quitar
               </button>
