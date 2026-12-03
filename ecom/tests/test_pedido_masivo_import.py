@@ -787,6 +787,29 @@ class TestImportarMatrizExcel(TestCase):
         self.assertIn("ERRÓNEO", err["nombre_articulo"])
         self.assertEqual(d.celdas.count(), 0)
 
+    def test_articulo_sin_cantidad_no_bloquea_importacion(self):
+        d = _draft()
+        raw = _xlsx_plantilla(
+            [10],
+            {"2401": [6], "709": [None]},
+            nombres={
+                "2401": "Media pack",
+                "709": "Red Sport T5 Antideslizante Negro 1P",
+            },
+        )
+
+        def lookup(_base, codigos):
+            self.assertIn("2401", codigos)
+            self.assertNotIn("709", codigos)
+            return {"2401": [ART_OK]}
+
+        res = importar_matriz_excel(d, raw, consultar_arts=lookup)
+        self.assertTrue(res["ok"], res.get("errores"))
+        self.assertEqual(d.celdas.count(), 1)
+        celda = d.celdas.get()
+        self.assertEqual(celda.id_articulo, 101)
+        self.assertEqual(celda.cantidad_packs, Decimal("6"))
+
     def test_codigo_numerico_prioriza_id_manual_sobre_idart(self):
         d = _draft()
         por_manual = dict(
