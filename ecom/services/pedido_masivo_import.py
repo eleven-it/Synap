@@ -1524,15 +1524,15 @@ def importar_matriz_excel(
         if not row:
             continue
         codigo = _celda_str(row[0] if len(row) > 0 else None)
+        hay_qty = False
+        for col, _idd, _et in cols:
+            idx = col - 1
+            if idx < len(row):
+                qty, qerr = _qty_celda(row[idx])
+                if qty is not None or qerr:
+                    hay_qty = True
+                    break
         if not codigo:
-            hay_qty = False
-            for col, _idd, _et in cols:
-                idx = col - 1
-                if idx < len(row):
-                    qty, qerr = _qty_celda(row[idx])
-                    if qty is not None or qerr:
-                        hay_qty = True
-                        break
             if hay_qty:
                 errores.append(
                     _err(
@@ -1542,6 +1542,10 @@ def importar_matriz_excel(
                         columna="A",
                     )
                 )
+            continue
+        # Las plantillas incluyen todo el catálogo. Un artículo no pedido puede
+        # haber cambiado desde la descarga y no debe bloquear los renglones cargados.
+        if not hay_qty:
             continue
         codigos_filas.append((fila, codigo, row))
 
