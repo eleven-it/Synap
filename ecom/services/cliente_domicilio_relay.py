@@ -10,6 +10,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.mysql_pool import get_mysql_pool
 from core.utils.administranet_types import str_or_default, to_int_or_none
+from ecom.services.cliente_asignacion_automatica import (
+    asignar_marcas_domicilio, marcas_cliente_vendedor, SinMarcasHabituales,
+)
+from ecom.services.vendedor_asignacion_sql import vcm_ternas_disponible
 
 
 def id_cliente_de_domicilio(base_empresa: str, id_domicilio: int) -> Optional[int]:
@@ -74,7 +78,9 @@ def trae_domicilio_completo(
         return _json_safe(dict(zip(cols, row))), None
 
 
-def alta_domicilio_relay(base_empresa: str, p: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
+def alta_domicilio_relay(base_empresa: str, p: Dict[str, Any], *,
+                         cod_viajante: Optional[int] = None,
+                         usuario_mod: str = "-") -> Tuple[Dict[str, Any], Optional[str]]:
     h_desde = f"{str_or_default(p.get('horaDesde'), '00')}:{str_or_default(p.get('minutoDesde'), '00')}:00"
     h_hasta = f"{str_or_default(p.get('horaHasta'), '00')}:{str_or_default(p.get('minutoHasta'), '00')}:00"
     id_cliente = to_int_or_none(p.get("idCliente"))
@@ -106,10 +112,31 @@ def alta_domicilio_relay(base_empresa: str, p: Dict[str, Any]) -> Tuple[Dict[str
         str_or_default(p.get("intervaloVisita"), "No"),
     ]
     pool = get_mysql_pool()
+    usa_vcm = vcm_ternas_disponible(base_empresa)
+    if usa_vcm and cod_viajante is None:
+        return {}, "No se encontró el vendedor de la sesión. No se creó la sucursal."
     with pool.get_connection(base_empresa) as conn:
-        cursor = conn.cursor()
-        cursor.execute(sql, params)
-        conn.commit()
+        conn.autocommit(False)
+        try:
+            cursor = conn.cursor()
+            marcas = marcas_cliente_vendedor(cursor, cod_viajante, id_cliente) if usa_vcm else []
+            if usa_vcm and not marcas:
+                raise SinMarcasHabituales("Este cliente no tiene marcas habilitadas para el vendedor.")
+            cursor.execute(sql, params)
+            id_domicilio = int(cursor.lastrowid)
+            if usa_vcm:
+                asignar_marcas_domicilio(
+                    cursor, cod_viajante, id_cliente, id_domicilio, marcas, usuario_mod
+                )
+            conn.commit()
+        except SinMarcasHabituales as exc:
+            conn.rollback()
+            return {}, str(exc)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.autocommit(True)
     return {"estado": "ok", "cartel": "Domicilio Agregado"}, None
 
 
@@ -188,4 +215,3 @@ def _json_safe(item: Dict[str, Any]) -> Dict[str, Any]:
         elif isinstance(v, bytes):
             item[k] = v.decode("utf-8", errors="replace")
     return item
-
