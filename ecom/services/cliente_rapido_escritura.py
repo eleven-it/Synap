@@ -10,6 +10,12 @@ from typing import Any, Dict, List, Optional, Union
 from core.mysql_pool import get_mysql_pool
 from core.utils.administranet_types import str_or_default, to_int_or_none
 from ecom.services.cliente_relay import cod_viajante_desde_sesion_usuario
+from ecom.services.cliente_asignacion_automatica import (
+    SinMarcasHabituales, asignar_marcas_domicilio, marcas_generales_vendedor,
+    marcas_habituales_vendedor,
+)
+from ecom.services.ecom_config_mysql import fuente_vendedor_asignacion
+from ecom.services.vendedor_asignacion_sql import vcm_ternas_disponible
 
 
 def _si_no(val: Any, default: str = "No") -> str:
@@ -114,7 +120,16 @@ def alta_cliente_rapido(
         id_pc = 13.0
 
     lista_precio = str_or_default(p.get("listaPrecio"), "Lista 1")
-    cod_viajante = cod_viajante_desde_sesion_usuario(sess_user) or 1
+    cod_viajante = cod_viajante_desde_sesion_usuario(sess_user)
+    if cod_viajante is None:
+        return {"estado": "error", "cartel": "No se encontró el vendedor de la sesión. No se creó el cliente."}
+    usa_vcm = vcm_ternas_disponible(base_empresa)
+    usa_cartera_tabla = fuente_vendedor_asignacion(
+        base_empresa, "cliente", sesion_valor=sess_user.get("ecom_fuente_vendedor_cliente")
+    ) == "tabla"
+    usa_marcas_tabla = usa_vcm and fuente_vendedor_asignacion(
+        base_empresa, "marca", sesion_valor=sess_user.get("ecom_fuente_vendedor_marca")
+    ) == "tabla"
     id_sucursal = to_int_or_none(sess_user.get("id_sucursal")) or 1
     id_iva = to_int_or_none(p.get("ivaCliente")) or 1
     tipo_cli = to_int_or_none(p.get("tipoCliente")) or 1
@@ -160,6 +175,13 @@ def alta_cliente_rapido(
         conn.autocommit(False)
         try:
             cursor = conn.cursor()
+            try:
+                marcas = marcas_habituales_vendedor(cursor, cod_viajante) if usa_vcm else []
+            except SinMarcasHabituales as exc:
+                marcas = marcas_generales_vendedor(cursor, cod_viajante) if usa_marcas_tabla else []
+                if not marcas:
+                    conn.rollback()
+                    return {"estado": "error", "cartel": str(exc)}
             if id_transporte is not None:
                 cursor.execute(
                     "SELECT 1 FROM transporte WHERE id_transporte = %s AND anulado = 'No' LIMIT 1",
@@ -187,6 +209,19 @@ def alta_cliente_rapido(
                     id_transporte,
                 ],
             )
+            id_domicilio = int(cursor.lastrowid)
+            if usa_cartera_tabla:
+                cursor.execute(
+                    "INSERT INTO vendedores_clientes_asignacion "
+                    "(id_vendedor, id_cliente, usuario_mod) VALUES (%s, %s, %s)",
+                    [cod_viajante, nuevo_cod,
+                     str(sess_user.get("cod_usuario") or sess_user.get("nombre_usuario") or "-")[:60]],
+                )
+            if usa_vcm:
+                asignar_marcas_domicilio(
+                    cursor, cod_viajante, nuevo_cod, id_domicilio, marcas,
+                    str(sess_user.get("cod_usuario") or sess_user.get("nombre_usuario") or "-"),
+                )
             conn.commit()
         except Exception:
             conn.rollback()

@@ -457,7 +457,11 @@ class ClienteDomicilioRelayAPIView(APIView):
             error = self._validar_domicilio(base, request.data)
             if error:
                 return Response({"detail": error}, status=400)
-            payload, err = alta_domicilio_relay(base, dict(request.data))
+            payload, err = alta_domicilio_relay(
+                base, dict(request.data),
+                cod_viajante=resolver_viajante_operativo(sess_user),
+                usuario_mod=str(sess_user.get("cod_usuario") or sess_user.get("nombre_usuario") or "-"),
+            )
             if err:
                 return Response({"detail": err, "estado": "error"}, status=400)
             self._refrescar_sesion(request, base, id_cli, sess_user)
@@ -692,4 +696,3 @@ class ClienteRapidoRelayAPIView(APIView):
                 return Response({"detail": "No se encontró el cliente."}, status=404)
             return Response({"cliente": fila})
         return Response({"detail": "accion inválida."}, status=400)
-

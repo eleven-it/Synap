@@ -101,7 +101,9 @@ class ClienteGestionNuevoTests(SimpleTestCase):
             def get_connection(self, _base): return connection
 
         connection = Conn()
-        with patch("ecom.services.cliente_rapido_escritura.valida_cliente_existe", return_value=[]), patch(
+        with patch("ecom.services.cliente_rapido_escritura.vcm_ternas_disponible", return_value=False), patch(
+            "ecom.services.cliente_rapido_escritura.fuente_vendedor_asignacion", return_value="legacy"
+        ), patch("ecom.services.cliente_rapido_escritura.valida_cliente_existe", return_value=[]), patch(
             "ecom.services.cliente_rapido_escritura.trae_cuenta_contable_defecto", return_value=13
         ), patch("ecom.services.cliente_rapido_escritura.get_mysql_pool", return_value=Pool()):
             result = alta_cliente_rapido("bestsox", {

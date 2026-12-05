@@ -28,7 +28,9 @@ class DomiciliosVendedorTests(SimpleTestCase):
     def test_alta_guarda_codigo_zona_y_transporte_en_mismo_domicilio(self):
         pool = MagicMock()
         cursor = pool.get_connection.return_value.__enter__.return_value.cursor.return_value
-        with patch("ecom.services.cliente_domicilio_relay.get_mysql_pool", return_value=pool):
+        with patch("ecom.services.cliente_domicilio_relay.vcm_ternas_disponible", return_value=False), patch(
+            "ecom.services.cliente_domicilio_relay.get_mysql_pool", return_value=pool
+        ):
             respuesta, error = alta_domicilio_relay("bestsox", {
                 "idCliente": 833, "calleCliente": "MUÑECAS 133", "numeroCliente": "133",
                 "provinciaCliente": 14, "departamentoCliente": 8, "distritoCliente": 10,
@@ -70,4 +72,3 @@ class DomiciliosVendedorTests(SimpleTestCase):
         response = ClienteDomicilioRelayAPIView.as_view()(req)
         self.assertEqual(response.status_code, 403)
         alta.assert_not_called()
-
