@@ -5,7 +5,7 @@
 
 {% block content %}
 <section class="mpr-parte-movil mx-auto w-full max-w-lg pb-32 sm:max-w-none"
-         x-data="parteMovil()"
+         x-data="parteMovil('{{ id_linea }}')"
          x-init="recalc(); filtrar()">
 <style>
   @media (orientation: landscape) {
@@ -103,6 +103,16 @@
         </div>
     </div>
 
+    {% if lineas_asignadas|length > 1 %}
+    <label class="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+        Línea de producción
+        <select x-model="lineaSel" @change="filtrar()" class="rounded-lg border-slate-300 text-sm">
+            {% for linea in lineas_asignadas %}
+            <option value="{{ linea.id }}">{{ linea.nombre }}{% if forloop.first %} · Principal{% else %} · Apoyo{% endif %}</option>
+            {% endfor %}
+        </select>
+    </label>
+    {% endif %}
     <form method="post" x-ref="form">
         {% csrf_token %}
         <input type="hidden" name="accion" x-ref="accion" value="enviar">
@@ -112,7 +122,7 @@
             {% for maq in maquinas %}
             <input type="hidden" name="maqnombre_{{ maq.id_maquina }}" value="{{ maq.nombre }}">
             <details class="group rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800"
-                     data-maquina
+                     data-maquina data-linea="{{ maq.id_linea }}"
                      data-codigo="{{ maq.codigo|lower }}"
                      data-nombre="{{ maq.nombre|default:maq.codigo|lower }}"
                      data-vacia="{% if maq.sin_articulos %}1{% else %}0{% endif %}"
@@ -224,8 +234,9 @@
 </section>
 
 <script>
-function parteMovil() {
+function parteMovil(lineaInicial) {
     return {
+        lineaSel: lineaInicial,
         totalDocenas: 0,
         maquinasCargadas: 0,
         confirmar: false,
@@ -252,7 +263,7 @@ function parteMovil() {
                     if (q && !maqMatch && hay.includes(q)) artMatch = true;
                 });
 
-                let visible = maqMatch || artMatch;
+                let visible = (!this.lineaSel || det.dataset.linea === this.lineaSel) && (maqMatch || artMatch);
                 if (ocultar && vacia) visible = false;
                 det.style.display = visible ? '' : 'none';
                 if (visible) {
@@ -285,6 +296,21 @@ function parteMovil() {
         guardar(accion) {
             this.$refs.accion.value = accion;
             this.confirmar = false;
+            const form = this.$refs.form;
+            if (!form.reportValidity()) return;
+            // Una celda editada envía docenas y pares juntos. Las demás no se pisan.
+            const celdas = new Map();
+            form.querySelectorAll('input[type=number]').forEach(el => {
+                const m = el.name.match(/^(?:doc|par)_(\d+_\d+)$/);
+                if (!m) return;
+                if (!celdas.has(m[1])) celdas.set(m[1], []);
+                celdas.get(m[1]).push(el);
+            });
+            for (const inputs of celdas.values()) {
+                if (!inputs.some(el => Number(el.value || 0) !== Number(el.defaultValue || 0))) {
+                    inputs.forEach(el => { el.disabled = true; });
+                }
+            }
             this.$refs.form.submit();
         }
     };

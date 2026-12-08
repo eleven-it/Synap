@@ -630,7 +630,7 @@ class TestAsignarTurnoRosterRango(TestCase):
 
         self.assertTrue(ok, error)
         self.assertEqual(resumen["aplicados"], 1)
-        mock_del.assert_called_once_with(EMPRESA, fecha, id_op, self.turno2.id)
+        mock_del.assert_called_once_with(EMPRESA, fecha, id_op, self.turno2.id, validar=True)
         mock_upsert.assert_called_once()
 
     def test_reemplazar_no_borra_turno_bloqueado(self):
