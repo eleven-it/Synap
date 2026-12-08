@@ -115,11 +115,11 @@ class TestSetLineaOverrideRoster(SimpleTestCase):
         with patch("mpr.services.obtener_operario", return_value={"id": 7}), patch(
             "mpr.repositories.turno_roster.roster_turno_asignado", return_value=True
         ), patch("mpr.services._motivo_bloqueo_roster_celda", return_value=None), patch(
-            "mpr.repositories.turno_roster.update_roster_linea", return_value=1
+            "mpr.repositories.turno_roster.actualizar_lineas_roster", return_value=None
         ) as mock_upd:
             ok, error = set_linea_override_roster(EMPRESA, FECHA_STR, 7, 1, id_linea=None)
         self.assertTrue(ok, error)
-        mock_upd.assert_called_once_with(EMPRESA, FECHA, 7, 1, None)
+        mock_upd.assert_called_once_with(EMPRESA, FECHA, 7, 1, None, None)
 
     def test_rechaza_sin_turno_asignado(self):
         with patch("mpr.services.obtener_operario", return_value={"id": 7}), patch(
@@ -205,4 +205,4 @@ class TestAsignarMultiTurno(SimpleTestCase):
         ) as mock_del:
             ok, error = eliminar_asignacion_roster(EMPRESA, FECHA_STR, 7, id_turno=2)
         self.assertTrue(ok, error)
-        mock_del.assert_called_once_with(EMPRESA, FECHA, 7, 2)
+        mock_del.assert_called_once_with(EMPRESA, FECHA, 7, 2, validar=True)

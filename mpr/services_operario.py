@@ -154,3 +154,15 @@ def resolver_linea_operario(
     except Exception as e:
         logger.debug("Override roster línea (%s): %s", base_empresa, e)
     return linea_habitual_operario(base_empresa, id_operario, fecha)
+
+
+def resolver_lineas_operario(
+    base_empresa: str,
+    id_operario: int,
+    fecha: date,
+    id_turno: int,
+) -> List[int]:
+    """Principal (override o habitual) y apoyos activos de un turno asignado."""
+    from mpr.repositories.turno_roster import lineas_roster_turno
+
+    return lineas_roster_turno(base_empresa, fecha, id_operario, id_turno)
