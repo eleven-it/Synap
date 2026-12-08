@@ -9,6 +9,8 @@ from core.utils.administranet_types import str_or_default, to_date_or_none, to_d
 
 from mpr.db import mysql_cursor
 
+ClaveCeldaCC = Tuple[int, int, int, Optional[int]]
+
 TIPOS_DESTINO_CLASIFICACION = frozenset({"SemiElaborado", "2daSeleccion", "Scrap"})
 
 
@@ -25,6 +27,8 @@ def crear_transicion_lote_en_cursor(
     operario_nombre: Optional[str] = None,
     fecha_produccion: Optional[date] = None,
     id_mpr_turno: Optional[int] = None,
+    id_mpr_linea: Optional[int] = None,
+    id_solicitud_cc: Optional[str] = None,
     cantidad_extra: Decimal = Decimal("0"),
 ) -> int:
     """Inserta el ledger usando el cursor de la transacción llamadora."""
@@ -36,8 +40,8 @@ def crear_transicion_lote_en_cursor(
         INSERT INTO mpr_transicion_lote
             (id_articulo, tipo_origen, tipo_destino, cantidad, cantidad_extra,
              codigo_movimiento, id_usuario, id_operario, operario_nombre,
-             fecha_produccion, id_mpr_turno)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             fecha_produccion, id_mpr_turno, id_mpr_linea, id_solicitud_cc)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         [
             int(id_articulo),
@@ -51,6 +55,8 @@ def crear_transicion_lote_en_cursor(
             str_or_default(operario_nombre, "-") if id_op is not None else "-",
             to_date_or_none(fecha_produccion),
             to_int_or_none(id_mpr_turno),
+            to_int_or_none(id_mpr_linea),
+            id_solicitud_cc,
         ],
     )
     return int(cursor.lastrowid)
@@ -69,6 +75,8 @@ def crear_transicion_lote(
     operario_nombre: Optional[str] = None,
     fecha_produccion: Optional[date] = None,
     id_mpr_turno: Optional[int] = None,
+    id_mpr_linea: Optional[int] = None,
+    id_solicitud_cc: Optional[str] = None,
     cantidad_extra: Decimal = Decimal("0"),
 ) -> int:
     base = (base_empresa or "").strip()
@@ -85,6 +93,8 @@ def crear_transicion_lote(
             operario_nombre=operario_nombre,
             fecha_produccion=fecha_produccion,
             id_mpr_turno=id_mpr_turno,
+            id_mpr_linea=id_mpr_linea,
+            id_solicitud_cc=id_solicitud_cc,
             cantidad_extra=cantidad_extra,
         )
 
@@ -132,117 +142,111 @@ def clasificado_segunda_scrap_por_celda_fecha(
     base_empresa: str,
     fecha: date,
     id_articulos: Optional[List[int]] = None,
-) -> Dict[Tuple[int, int, int], Decimal]:
-    """Suma 2da/scrap por artículo, operario y turno del día completo."""
-    base = (base_empresa or "").strip()
-    f_prod = to_date_or_none(fecha)
-    if not base or f_prod is None:
-        return {}
-    params: List[Any] = [f_prod, "2daSeleccion", "Scrap"]
-    filtro_art = ""
-    if id_articulos is not None:
-        ids = [x for x in (to_int_or_none(v) for v in id_articulos) if x is not None]
-        if not ids:
-            return {}
-        filtro_art = f" AND id_articulo IN ({','.join(['%s'] * len(ids))})"
-        params.extend(ids)
-    resultado: Dict[Tuple[int, int, int], Decimal] = {}
-    with mysql_cursor(base, dict_cursor=True) as cursor:
-        cursor.execute(
-            f"""
-            SELECT id_articulo, id_operario, id_mpr_turno,
-                   COALESCE(SUM(cantidad), 0) AS total
-            FROM mpr_transicion_lote
-            WHERE fecha_produccion = %s
-              AND tipo_destino IN (%s, %s)
-              AND id_operario IS NOT NULL
-              AND id_mpr_turno IS NOT NULL
-              {filtro_art}
-            GROUP BY id_articulo, id_operario, id_mpr_turno
-            """,
-            params,
-        )
-        for row in cursor.fetchall() or []:
-            aid = to_int_or_none(row.get("id_articulo"))
-            oid = to_int_or_none(row.get("id_operario"))
-            tid = to_int_or_none(row.get("id_mpr_turno"))
-            if aid is None or oid is None or tid is None:
-                continue
-            resultado[(aid, oid, tid)] = (
-                to_decimal_or_none(row.get("total")) or Decimal("0")
-            )
-    return resultado
+    *,
+    cursor=None,
+) -> Dict[ClaveCeldaCC, Decimal]:
+    """Suma Segunda y Scrap por artículo/operario/turno/línea registrada."""
+    return {
+        clave: datos["segunda"] + datos["scrap"]
+        for clave, datos in desglose_cc_confirmado_por_celda_fecha(
+            base_empresa, fecha, id_articulos, cursor=cursor
+        ).items()
+    }
 
 
 def desglose_cc_confirmado_por_celda_fecha(
     base_empresa: str,
     fecha: date,
     id_articulos: Optional[List[int]] = None,
-) -> Dict[Tuple[int, int, int], Dict[str, Any]]:
-    """Desglose semi / 2da / scrap confirmado por (artículo, operario, turno).
-
-    Incluye Semi histórico con operario+turno. El Semi consolidado (op/turno NULL)
-    no entra aquí: se lee con ``semi_agregado_por_articulo_fecha``.
-    """
+    *,
+    cursor=None,
+) -> Dict[ClaveCeldaCC, Dict[str, Any]]:
+    """Desglose por línea del ledger; NULL no se atribuye a ninguna línea nueva."""
     base = (base_empresa or "").strip()
     f_prod = to_date_or_none(fecha)
     if not base or f_prod is None:
         return {}
-    destinos = tuple(TIPOS_DESTINO_CLASIFICACION)
-    params: List[Any] = [f_prod, *destinos]
+    params: List[Any] = [f_prod, "Produccion", "SemiElaborado", "2daSeleccion", "Scrap"]
     filtro_art = ""
     if id_articulos is not None:
         ids = [x for x in (to_int_or_none(v) for v in id_articulos) if x is not None]
         if not ids:
             return {}
-        filtro_art = f" AND id_articulo IN ({','.join(['%s'] * len(ids))})"
+        filtro_art = f" AND tl.id_articulo IN ({','.join(['%s'] * len(ids))})"
         params.extend(ids)
-    ph_dest = ",".join(["%s"] * len(destinos))
-    resultado: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
-    with mysql_cursor(base, dict_cursor=True) as cursor:
-        cursor.execute(
+
+    def _leer(cur) -> Dict[ClaveCeldaCC, Dict[str, Any]]:
+        cur.execute(
             f"""
-            SELECT id_articulo, id_operario, id_mpr_turno, tipo_destino,
-                   MAX(operario_nombre) AS operario_nombre,
-                   COALESCE(SUM(cantidad), 0) AS total
-            FROM mpr_transicion_lote
-            WHERE fecha_produccion = %s
-              AND tipo_destino IN ({ph_dest})
-              AND id_operario IS NOT NULL
-              AND id_mpr_turno IS NOT NULL
+            SELECT tl.id_articulo, tl.id_operario, tl.id_mpr_turno, tl.id_mpr_linea,
+                   tl.tipo_destino, MAX(tl.operario_nombre) AS operario_nombre,
+                   MAX(ln.nombre) AS linea_nombre, COALESCE(SUM(tl.cantidad), 0) AS total
+            FROM mpr_transicion_lote tl
+            LEFT JOIN mpr_linea ln ON ln.id_mpr_linea = tl.id_mpr_linea
+            WHERE tl.fecha_produccion = %s
+              AND tl.tipo_origen = %s
+              AND tl.tipo_destino IN (%s, %s, %s)
+              AND tl.id_operario IS NOT NULL
+              AND tl.id_mpr_turno IS NOT NULL
               {filtro_art}
-            GROUP BY id_articulo, id_operario, id_mpr_turno, tipo_destino
+            GROUP BY tl.id_articulo, tl.id_operario, tl.id_mpr_turno, tl.id_mpr_linea,
+                     tl.tipo_destino
             """,
             params,
         )
-        for row in cursor.fetchall() or []:
+        resultado: Dict[ClaveCeldaCC, Dict[str, Any]] = {}
+        for row in cur.fetchall() or []:
+            if not isinstance(row, dict):
+                row = dict(zip(("id_articulo", "id_operario", "id_mpr_turno", "id_mpr_linea",
+                                "tipo_destino", "operario_nombre", "linea_nombre", "total"), row))
             aid = to_int_or_none(row.get("id_articulo"))
             oid = to_int_or_none(row.get("id_operario"))
             tid = to_int_or_none(row.get("id_mpr_turno"))
+            lid = to_int_or_none(row.get("id_mpr_linea")) or None
             if aid is None or oid is None or tid is None:
                 continue
-            clave = (aid, oid, tid)
             entry = resultado.setdefault(
-                clave,
+                (aid, oid, tid, lid),
                 {
                     "semi": Decimal("0"),
                     "segunda": Decimal("0"),
                     "scrap": Decimal("0"),
-                    "operario_nombre": str_or_default(row.get("operario_nombre"), "-"),
+                    "operario_nombre": "-",
+                    "linea_nombre": "",
                 },
             )
             nombre = str_or_default(row.get("operario_nombre"), "-")
             if nombre and nombre != "-":
                 entry["operario_nombre"] = nombre
-            dest = str(row.get("tipo_destino") or "")
-            total = to_decimal_or_none(row.get("total")) or Decimal("0")
-            if dest == "SemiElaborado":
-                entry["semi"] += total
-            elif dest == "2daSeleccion":
-                entry["segunda"] += total
-            elif dest == "Scrap":
-                entry["scrap"] += total
-    return resultado
+            if row.get("linea_nombre"):
+                entry["linea_nombre"] = row["linea_nombre"]
+            campo = {"SemiElaborado": "semi", "2daSeleccion": "segunda", "Scrap": "scrap"}.get(
+                row.get("tipo_destino")
+            )
+            if campo:
+                entry[campo] += to_decimal_or_none(row.get("total")) or Decimal("0")
+        return resultado
+
+    if cursor is not None:
+        return _leer(cursor)
+    with mysql_cursor(base, dict_cursor=True) as propio_cursor:
+        return _leer(propio_cursor)
+
+
+def cc_solicitud_confirmada_en_cursor(
+    cursor, id_solicitud_cc: str, id_articulo: int, fecha: date, id_usuario: int,
+) -> bool:
+    """Solo los artículos con movimientos ya comprometidos cuentan como repetidos."""
+    cursor.execute(
+        """
+        SELECT 1 FROM mpr_transicion_lote
+        WHERE id_solicitud_cc = %s AND id_articulo = %s
+          AND fecha_produccion = %s AND id_usuario = %s
+        LIMIT 1
+        """,
+        [id_solicitud_cc, id_articulo, fecha, id_usuario],
+    )
+    return cursor.fetchone() is not None
 
 
 def listar_por_articulo(
@@ -255,7 +259,7 @@ def listar_por_articulo(
             """
             SELECT id_mpr_transicion_lote, id_articulo, tipo_origen, tipo_destino,
                    cantidad, codigo_movimiento, id_usuario, id_operario, operario_nombre,
-                   fecha_produccion, id_mpr_turno, creado_en
+                   fecha_produccion, id_mpr_turno, id_mpr_linea, creado_en
             FROM mpr_transicion_lote
             WHERE id_articulo = %s
             ORDER BY creado_en
@@ -283,6 +287,7 @@ def listar_por_articulo(
             "operario_nombre": str_or_default(row.get("operario_nombre"), "-"),
             "fecha_produccion": to_date_or_none(row.get("fecha_produccion")),
             "id_mpr_turno": to_int_or_none(row.get("id_mpr_turno")),
+            "id_mpr_linea": to_int_or_none(row.get("id_mpr_linea")),
             "creado_en": creado or datetime.now(),
         })
     return out

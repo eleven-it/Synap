@@ -40,19 +40,21 @@ def _armar_turnos_dia_movil(
     from mpr.repositories import maquina_linea as repo_ml
     from mpr.repositories import turno_roster as repo_r
     from mpr.services import _motivo_bloqueo_roster_celda
-    from mpr.services_operario import resolver_linea_operario
+    from mpr.services_operario import resolver_lineas_operario
 
     turnos: List[Dict[str, Any]] = []
     for tid in turnos_ids:
         turno = repo_r.obtener_turno_record(base_empresa, tid)
         nombre = getattr(turno, "nombre", "") if turno else ""
-        id_linea = resolver_linea_operario(base_empresa, id_operario, fecha, tid)
+        lineas = resolver_lineas_operario(base_empresa, id_operario, fecha, tid)
+        id_linea = lineas[0] if lineas else None
         linea = repo_ml.obtener_linea(base_empresa, id_linea) if id_linea else None
         motivo = _motivo_bloqueo_roster_celda(base_empresa, fecha, id_operario, tid)
         turnos.append({
             "id": tid,
             "nombre": nombre,
             "id_linea": id_linea,
+            "lineas_ids": lineas,
             "linea_nombre": linea["nombre"] if linea else "",
             "bloqueado": bool(motivo),
             "motivo_bloqueo": motivo,
@@ -81,7 +83,6 @@ def construir_grilla_carga_movil(
     from mpr.repositories import maquina_linea as repo_ml
     from mpr.repositories import parte_movil as repo_pm
     from mpr.repositories import turno_roster as repo_r
-    from mpr.services_operario import resolver_linea_operario
 
     base = (base_empresa or "").strip()
     hoy = fecha or date.today()
@@ -114,15 +115,24 @@ def construir_grilla_carga_movil(
     ctx["id_turno"] = tid
     ctx["turno_nombre"] = getattr(turno, "nombre", "") if turno else ""
 
-    id_linea = resolver_linea_operario(base, id_operario, hoy, tid)
-    if not id_linea:
+    autorizadas = (turno_activo or {}).get("lineas_ids", [])
+    if not autorizadas:
         ctx["estado_borde"] = "sin_linea"
         return ctx
-    linea = repo_ml.obtener_linea(base, id_linea)
-    ctx["id_linea"] = id_linea
-    ctx["linea_nombre"] = linea["nombre"] if linea else ""
+    lineas = []
+    maquinas = []
+    vistas = set()
+    for lid in autorizadas:
+        linea = repo_ml.obtener_linea(base, lid)
+        lineas.append({"id": lid, "nombre": (linea or {}).get("nombre") or str(lid)})
+        for maquina in repo_ml.maquinas_de_linea(base, lid, hoy):
+            if maquina["id"] not in vistas:
+                maquinas.append({**maquina, "id_linea": lid})
+                vistas.add(maquina["id"])
+    ctx["lineas_asignadas"] = lineas
+    ctx["id_linea"] = autorizadas[0]
+    ctx["linea_nombre"] = ", ".join(linea["nombre"] for linea in lineas)
 
-    maquinas = repo_ml.maquinas_de_linea(base, id_linea, hoy)
     if not maquinas:
         ctx["estado_borde"] = "sin_maquinas"
         return ctx
@@ -154,6 +164,7 @@ def construir_grilla_carga_movil(
             maquinas_cargadas += 1
         grilla.append({
             "id_maquina": maq["id"],
+            "id_linea": maq["id_linea"],
             "codigo": maq["codigo"],
             "nombre": maq.get("nombre"),
             "articulos": items,
@@ -195,6 +206,8 @@ def registrar_parte_movil(
         return False, "No tenés un operario asociado. Contactá al supervisor.", None
     hoy = fecha or date.today()
     turnos_dia = repo_r.turnos_del_operario_dia(base, id_operario, hoy)
+    if id_turno is not None and id_turno not in turnos_dia:
+        return False, "El turno ya no está asignado.", None
     tid = _resolver_id_turno_carga(turnos_dia, id_turno)
     if not tid:
         return False, "No tenés un turno asignado para hoy. Contactá al supervisor.", None
@@ -207,29 +220,19 @@ def registrar_parte_movil(
     lineas: List[Dict[str, Any]] = []
     for cel in celdas or []:
         try:
-            id_art = int(cel.get("id_articulo"))
-        except (TypeError, ValueError):
-            continue
-        id_maq = cel.get("id_maquina")
-        try:
+            id_art = int(cel["id_articulo"])
+            id_maq = int(cel["id_maquina"])
             docenas = int(cel.get("docenas") or 0)
             pares = int(cel.get("pares") or 0)
-        except (TypeError, ValueError):
-            return False, "Cantidades inválidas: usá números enteros.", None
-        if docenas < 0 or pares < 0:
-            return False, "Las cantidades no pueden ser negativas.", None
-        declarada = docenas * PARES_POR_DOCENA + pares
-        if declarada <= 0:
-            continue
+        except (TypeError, ValueError, KeyError):
+            return False, "La máquina, el artículo o la cantidad no son válidos.", None
+        if docenas < 0 or pares < 0 or id_art <= 0 or id_maq <= 0:
+            return False, "La máquina, el artículo o la cantidad no son válidos.", None
         lineas.append({
             "id_articulo": id_art,
             "id_mpr_maquina": id_maq,
-            "maquina_nombre": cel.get("maquina_nombre"),
-            "cantidad_declarada": declarada,
+            "cantidad_declarada": docenas * PARES_POR_DOCENA + pares,
         })
-
-    if not lineas and estado == "pendiente":
-        return False, "No cargaste producción en ninguna máquina.", None
 
     try:
         id_parte, _uuid = repo_pm.crear_o_actualizar_parte_movil(
@@ -244,6 +247,8 @@ def registrar_parte_movil(
             notas=notas,
         )
         return True, None, id_parte
+    except ValueError as e:
+        return False, str(e), None
     except Exception as e:
         logger.error("Error al registrar parte móvil (%s): %s", base, e, exc_info=True)
         return False, "Error al guardar el parte.", None

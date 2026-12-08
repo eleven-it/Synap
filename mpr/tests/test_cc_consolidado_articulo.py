@@ -323,19 +323,14 @@ class TestConfirmacionSaldo(TestCase):
         self.assertIsNone(semi_calls[0].get("id_operario"))
         self.assertIsNone(semi_calls[0].get("id_mpr_turno"))
 
-    @patch(
-        "mpr.services_cc_consolidado._atribuible_2da_scrap",
-        create=True,
-        return_value=Decimal("20"),
-    )
-    @patch("mpr.services_cc_consolidado._nombre_operario_parte", return_value="Luis")
-    @patch("mpr.services_cc_consolidado._celda_parte_existe", return_value=True)
-    @patch("mpr.services_cc_consolidado._es_huerfano", return_value=False)
+    @patch("mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={
+        (ART_S2, ID_LUIS, TURNO_MANANA, None): {"cantidad": Decimal("20"), "operario_nombre": "Luis"},
+    })
     @patch("mpr.services_cc_consolidado._saldo_produccion_articulo", create=True, return_value=Decimal("0"))
     @patch("mpr.services_cc_consolidado._transferir_cc_en_cursor", create=True)
     def test_s2_semi_100_2da_luis_20_prod_cero(
-        self, mock_tx, mock_saldo, _mock_huerfano, _mock_celda, _mock_nombre,
-        _mock_atribuible,
+        self, mock_tx, mock_saldo, _mock_celdas, _mock_clasificado,
     ):
         """S2: Semi 100 + 2da Luis 20 → Prod 0; Semi sin op; 2da con op."""
         _assert_modulo_cc_pendiente(_import_confirmar)
@@ -358,13 +353,10 @@ class TestConfirmacionSaldo(TestCase):
         self.assertEqual(seg2da.get("id_operario"), ID_LUIS)
         self.assertEqual(seg2da.get("id_mpr_turno"), TURNO_MANANA)
 
-    @patch(
-        "mpr.services_cc_consolidado._atribuible_2da_scrap",
-        create=True,
-        return_value=Decimal("45"),
-    )
-    @patch("mpr.services_cc_consolidado._celda_parte_existe", return_value=True)
-    @patch("mpr.services_cc_consolidado._es_huerfano", return_value=False)
+    @patch("mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={
+        (ART_S2, ID_LUIS, TURNO_MANANA, None): {"cantidad": Decimal("45"), "operario_nombre": "Luis"},
+    })
     @patch(
         "mpr.services_cc_consolidado._saldo_produccion_articulo",
         create=True,
@@ -375,9 +367,8 @@ class TestConfirmacionSaldo(TestCase):
         self,
         mock_tx,
         mock_saldo,
-        _mock_huerfano,
-        _mock_celda,
-        mock_atribuible,
+        mock_celdas,
+        _mock_clasificado,
     ):
         """50 de 2da exceden las 45 unidades atribuibles del parte colapsado."""
         confirmar = _import_confirmar()
@@ -397,13 +388,9 @@ class TestConfirmacionSaldo(TestCase):
 
         self.assertNotIn(ART_S2, resultado["ok"])
         self.assertEqual(mock_saldo.return_value, Decimal("100"))
-        self.assertIn(
-            "La 2da/desperdicio supera lo fabricado por el operario en el parte.",
-            [mensaje for _articulo, mensaje in resultado["errores"]],
-        )
-        mock_atribuible.assert_called_once_with(
-            EMPRESA, FECHA, ART_S2, ID_LUIS, TURNO_MANANA
-        )
+        self.assertIn("supera lo fabricado por el operario", resultado["errores"][0][1])
+        self.assertEqual(mock_celdas.call_args.args, (EMPRESA, FECHA))
+        self.assertEqual(mock_celdas.call_args.kwargs["id_articulo"], ART_S2)
         mock_tx.assert_not_called()
 
     @patch("mpr.services_cc_consolidado._contar_ledger_nuevos", create=True, return_value=0)
@@ -426,7 +413,7 @@ class TestConfirmacionSaldo(TestCase):
         mock_tx.assert_not_called()
         mock_cnt.assert_not_called()
 
-    @patch("mpr.services_cc_consolidado._es_huerfano", create=True, return_value=True)
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={})
     @patch("mpr.services_cc_consolidado._saldo_produccion_articulo", create=True, return_value=Decimal("0"))
     @patch("mpr.services_cc_consolidado._transferir_cc_en_cursor", create=True)
     def test_s4_huerfano_semi_50_sin_2da(self, mock_tx, mock_saldo, _mock_h):
@@ -448,7 +435,7 @@ class TestConfirmacionSaldo(TestCase):
         self.assertEqual(len(kwargs_list), 1)
         self.assertEqual(kwargs_list[0]["tipo_destino"], TIPO_MPR_SEMI_ELABORADO)
 
-    @patch("mpr.services_cc_consolidado._es_huerfano", create=True, return_value=True)
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={})
     @patch("mpr.services_cc_consolidado._saldo_produccion_articulo", create=True, return_value=Decimal("50"))
     @patch("mpr.services_cc_consolidado._transferir_cc_en_cursor", create=True)
     def test_s5_huerfano_post_2da_rechazado(self, mock_tx, mock_saldo, _mock_h):
@@ -467,19 +454,14 @@ class TestConfirmacionSaldo(TestCase):
         self.assertTrue(resultado["errores"])
         mock_tx.assert_not_called()
 
-    @patch(
-        "mpr.services_cc_consolidado._atribuible_2da_scrap",
-        create=True,
-        return_value=Decimal("20"),
-    )
-    @patch("mpr.services_cc_consolidado._nombre_operario_parte", return_value="Luis")
-    @patch("mpr.services_cc_consolidado._celda_parte_existe", return_value=True)
-    @patch("mpr.services_cc_consolidado._es_huerfano", return_value=False)
+    @patch("mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={
+        (ART_S1, ID_LUIS, TURNO_MANANA, None): {"cantidad": Decimal("20"), "operario_nombre": "Luis"},
+    })
     @patch("mpr.services_cc_consolidado._saldo_produccion_articulo", create=True, return_value=Decimal("120"))
     @patch("mpr.services_cc_consolidado._transferir_cc_en_cursor", create=True)
     def test_s7_fallo_2da_rollback_prod_intacto(
-        self, mock_tx, mock_saldo, _mock_huerfano, _mock_celda, _mock_nombre,
-        _mock_atribuible,
+        self, mock_tx, mock_saldo, _mock_celdas, _mock_clasificado,
     ):
         """S7: Fallo inyectado en 2da tras Semi → rollback; Prod intacto."""
         _assert_modulo_cc_pendiente(_import_confirmar)
@@ -509,7 +491,7 @@ class TestConfirmacionSaldo(TestCase):
         ]
         self.assertEqual(len(semi_calls), 0, "Rollback: no debe persistir fila Semi")
 
-    @patch("mpr.services_cc_consolidado._borrador_lineas_articulo", create=True)
+    @patch("mpr.repositories.clasificacion_borrador.eliminar_borrador_cc_articulo")
     @patch("mpr.services_cc_consolidado._saldo_produccion_articulo", create=True)
     @patch("mpr.services_cc_consolidado._transferir_cc_en_cursor", create=True)
     def test_s9_parcial_articulo_1_ok_2_excede_borrador_2_intacto(
@@ -552,13 +534,13 @@ class TestGrillaSaldo(TestCase):
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador", return_value=False)
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False)
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
         return_value={},
     )
     @patch("mpr.services._fetch_descripciones_articulo", return_value={ART_S6: ("A-6", "Artículo 6")})
     @patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", create=True)
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_s6_parte_100_saldo_150_tope_150(
         self, mock_celdas, mock_pivot, _mock_semi, _mock_desc,
         _mock_clasificado, _mock_nuevo, _mock_viejo,
@@ -567,7 +549,7 @@ class TestGrillaSaldo(TestCase):
         _assert_modulo_cc_pendiente(_import_bloques)
         bloques_fn = _import_bloques()
         mock_celdas.return_value = {
-            (0, ART_S6, ID_LUIS, TURNO_MANANA): {
+            (ART_S6, ID_LUIS, TURNO_MANANA, None): {
                 "cantidad": Decimal("100"),
                 "operario_nombre": "Luis",
                 "turno_nombre": "Mañana",
@@ -584,7 +566,7 @@ class TestGrillaSaldo(TestCase):
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador", return_value=False)
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False)
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
         return_value={},
     )
     @patch(
@@ -593,7 +575,7 @@ class TestGrillaSaldo(TestCase):
     )
     @patch("mpr.services._fetch_descripciones_articulo", return_value={ART_S8: ("A-8", "Artículo 8")})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", create=True)
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={})
     def test_s8_historico_semi_60_prod_cero_muestra_sin_insert(
         self, mock_celdas, mock_pivot, _mock_desc, mock_semi,
         _mock_clasificado, _mock_nuevo, _mock_viejo,
@@ -668,14 +650,14 @@ class TestGrillaBloqueo(SimpleTestCase):
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador", return_value=False)
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False)
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
         return_value={},
     )
     @patch("mpr.services._fetch_descripciones_articulo", return_value={ART_S1: ("A-1", "Artículo 1")})
     @patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion")
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
-    def test_b1_b2_ignora_turno_y_colapsa_maquinas(
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
+    def test_b1_b2_ignora_turno_en_lector_consolidado(
         self,
         mock_celdas,
         mock_stock,
@@ -686,14 +668,9 @@ class TestGrillaBloqueo(SimpleTestCase):
         _mock_viejo,
     ):
         mock_celdas.return_value = {
-            (10, ART_S1, ID_LUIS, TURNO_MANANA): {
-                "cantidad": Decimal("12"),
-                "operario_nombre": "Luis",
-                "turno_nombre": "Mañana",
-            },
-            (20, ART_S1, ID_LUIS, TURNO_MANANA): {
-                "cantidad": Decimal("18"),
-                "operario_nombre": "Luis",
+            (ART_S1, ID_LUIS, TURNO_MANANA, None): {
+                "cantidad": Decimal("30"),
+                "operario_nombre": "Op A",
                 "turno_nombre": "Mañana",
             },
         }
@@ -701,7 +678,7 @@ class TestGrillaBloqueo(SimpleTestCase):
 
         resultado = _import_bloques()(EMPRESA, FECHA)
 
-        mock_celdas.assert_called_once_with(EMPRESA, FECHA, None)
+        mock_celdas.assert_called_once_with(EMPRESA, FECHA)
         self.assertFalse(resultado["requiere_fecha_turno"])
         self.assertEqual(len(resultado["bloques"]), 1)
         self.assertEqual(len(resultado["bloques"][0]["filas"]), 1)
@@ -710,13 +687,13 @@ class TestGrillaBloqueo(SimpleTestCase):
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador", return_value=False)
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False)
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
-        return_value={(ART_S1, ID_LUIS, TURNO_MANANA): Decimal("5")},
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
+        return_value={(ART_S1, ID_LUIS, TURNO_MANANA, None): {"segunda": Decimal("10")}},
     )
     @patch("mpr.services._fetch_descripciones_articulo", return_value={ART_S1: ("A-1", "Artículo 1")})
     @patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion")
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_b3_b4_solo_pendiente_oculta_saldo_cero_y_operario_confirmado(
         self,
         mock_celdas,
@@ -728,12 +705,12 @@ class TestGrillaBloqueo(SimpleTestCase):
         _mock_viejo,
     ):
         mock_celdas.return_value = {
-            (10, ART_S1, ID_LUIS, TURNO_MANANA): {
+            (ART_S1, ID_LUIS, TURNO_MANANA, None): {
                 "cantidad": Decimal("10"),
                 "operario_nombre": "Luis",
                 "turno_nombre": "Mañana",
             },
-            (20, ART_S1, ID_MARIO, TURNO_MANANA): {
+            (ART_S1, ID_MARIO, TURNO_MANANA, None): {
                 "cantidad": Decimal("10"),
                 "operario_nombre": "Mario",
                 "turno_nombre": "Mañana",
@@ -756,13 +733,13 @@ class TestGrillaBloqueo(SimpleTestCase):
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador", return_value=True)
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False)
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
         return_value={},
     )
     @patch("mpr.services._fetch_descripciones_articulo", return_value={})
     @patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={})
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={})
     def test_avisa_borrador_viejo_incompatible(
         self,
         _mock_celdas,
@@ -849,7 +826,7 @@ class TestBorradorCcConsolidado(SimpleTestCase):
         ]
         self.assertEqual(len(inserts_linea), 2)
         self.assertEqual(inserts_linea[0].args[1][2:4], [0, 0])
-        self.assertEqual(inserts_linea[1].args[1][5:7], [Decimal("3"), Decimal("2")])
+        self.assertEqual(inserts_linea[1].args[1][6:8], [Decimal("3"), Decimal("2")])
 
     @patch("mpr.repositories.clasificacion_borrador.mysql_cursor")
     def test_listar_normaliza_centinela_y_borrar_solo_articulo(self, mock_ctx):
