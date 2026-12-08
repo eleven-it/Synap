@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from uuid import UUID
 
 from core.utils.administranet_types import (
     str_or_default,
@@ -14,6 +15,8 @@ from core.utils.administranet_types import (
     to_int_or_none,
 )
 from mpr.db import get_mysql_connection as get_connection
+from mpr.db import mysql_cursor
+from mpr.repositories.transicion_lote import ClaveCeldaCC
 from mpr.services import (
     TIPO_MPR_2DA_SELECCION,
     TIPO_MPR_PRODUCCION,
@@ -25,13 +28,13 @@ _CERO = Decimal("0")
 _UNIDADES_POR_DOCENA = 12
 _RE_SEMI = re.compile(r"^semi_(\d+)(?:_(docenas|unidades))?$")
 _RE_LINEA = re.compile(
-    r"^(seg2da|scrap)_(\d+)_op_(\d+)_t_(\d+)(?:_(docenas|unidades))?$"
+    r"^(seg2da|scrap)_(\d+)_op_(\d+)_t_(\d+)(?:_l_([1-9]\d*))?(?:_(docenas|unidades))?$"
 )
 
 
 def _cantidad_post(valor: Any, componente: Optional[str], unidades_por_docena: int) -> Decimal:
     cantidad = to_decimal_or_none(valor)
-    if cantidad is None:
+    if cantidad is None or not cantidad.is_finite():
         return _CERO
     if componente == "docenas":
         return cantidad * Decimal(int(unidades_por_docena))
@@ -72,26 +75,133 @@ def parsear_post_cc_consolidado(
         match_linea = _RE_LINEA.fullmatch(nombre)
         if not match_linea:
             continue
-        destino_raw, art_raw, op_raw, turno_raw, componente = match_linea.groups()
+        destino_raw, art_raw, op_raw, turno_raw, linea_raw, componente = match_linea.groups()
         aid = to_int_or_none(art_raw)
         oid = to_int_or_none(op_raw)
         tid = to_int_or_none(turno_raw)
         if aid is None or oid is None or tid is None:
             continue
         destino = "2da" if destino_raw == "seg2da" else "scrap"
-        acumulado[aid]["_lineas"][(oid, tid, destino)] += _cantidad_post(
+        acumulado[aid]["_lineas"][(oid, tid, to_int_or_none(linea_raw) or 0, destino)] += _cantidad_post(
             valor, componente, unidades_por_docena
         )
 
     salida: Dict[int, Dict[str, Any]] = {}
     for aid, datos in acumulado.items():
         lineas = [
-            (oid, tid, destino, cantidad)
-            for (oid, tid, destino), cantidad in sorted(datos["_lineas"].items())
+            (oid, tid, destino, cantidad, lid) if lid else (oid, tid, destino, cantidad)
+            for (oid, tid, lid, destino), cantidad in sorted(datos["_lineas"].items())
             if cantidad != 0
         ]
         salida[aid] = {"semi": datos["semi"], "lineas": lineas}
     return salida
+
+
+def acumular_celdas_cc_por_linea(
+    base_empresa: str,
+    fecha: date,
+    *,
+    id_articulo: Optional[int] = None,
+    cursor=None,
+) -> Dict[ClaveCeldaCC, Dict[str, Any]]:
+    """Producción aprobada por artículo/operario/turno/línea, leída del parte.
+
+    El maestro solo aporta el nombre del identificador registrado en el parte.
+    Un ajuste legado sin línea conserva el bucket histórico; si el único
+    bucket de ese parte identifica una línea inequívoca, se aplica allí.
+    """
+    if not (base_empresa or "").strip() or fecha is None:
+        return {}
+    params: List[Any] = [fecha]
+    filtro = ""
+    if id_articulo is not None:
+        filtro = " AND x.id_articulo = %s"
+        params.append(int(id_articulo))
+
+    def _leer(cur) -> Dict[ClaveCeldaCC, Dict[str, Any]]:
+        cur.execute(
+            f"""
+            SELECT p.id_mpr_parte, x.id_articulo, x.id_operario,
+                   p.id_mpr_turno, x.id_mpr_linea, x.cantidad, x.operario_nombre,
+                   t.nombre AS turno_nombre, ln.nombre AS linea_nombre, 0 AS es_ajuste
+            FROM mpr_parte p
+            JOIN mpr_parte_linea x ON x.id_mpr_parte = p.id_mpr_parte
+            JOIN mpr_turno t ON t.id_mpr_turno = p.id_mpr_turno
+            LEFT JOIN mpr_linea ln ON ln.id_mpr_linea = x.id_mpr_linea
+            WHERE p.fecha_produccion = %s AND p.estado = 'aprobado'{filtro}
+            UNION ALL
+            SELECT p.id_mpr_parte, x.id_articulo, x.id_operario,
+                   p.id_mpr_turno, x.id_mpr_linea, x.delta, NULL,
+                   t.nombre, ln.nombre, 1
+            FROM mpr_parte p
+            JOIN mpr_parte_ajuste x ON x.id_mpr_parte = p.id_mpr_parte
+            JOIN mpr_turno t ON t.id_mpr_turno = p.id_mpr_turno
+            LEFT JOIN mpr_linea ln ON ln.id_mpr_linea = x.id_mpr_linea
+            WHERE p.fecha_produccion = %s AND p.estado = 'aprobado'{filtro}
+            """,
+            params * 2,
+        )
+        columnas = (
+            "id_mpr_parte", "id_articulo", "id_operario", "id_mpr_turno", "id_mpr_linea",
+            "cantidad", "operario_nombre", "turno_nombre", "linea_nombre", "es_ajuste",
+        )
+        filas = [
+            r if isinstance(r, dict) else dict(zip(columnas, r))
+            for r in cur.fetchall() or []
+        ]
+        celdas: Dict[ClaveCeldaCC, Dict[str, Any]] = {}
+        lineas_por_parte = defaultdict(set)
+        ambiguos = set()
+
+        def _sumar(clave: ClaveCeldaCC, fila: Dict[str, Any]) -> None:
+            celda = celdas.setdefault(clave, {
+                "cantidad": _CERO,
+                "operario_nombre": "-",
+                "turno_nombre": str_or_default(fila.get("turno_nombre"), "-"),
+                "linea_nombre": "",
+            })
+            celda["cantidad"] += to_decimal_or_none(fila.get("cantidad")) or _CERO
+            if fila.get("operario_nombre") and fila["operario_nombre"] != "-":
+                celda["operario_nombre"] = fila["operario_nombre"]
+            if fila.get("linea_nombre"):
+                celda["linea_nombre"] = fila["linea_nombre"]
+
+        ajustes = []
+        for fila in filas:
+            aid = to_int_or_none(fila.get("id_articulo"))
+            oid = to_int_or_none(fila.get("id_operario"))
+            tid = to_int_or_none(fila.get("id_mpr_turno"))
+            lid = to_int_or_none(fila.get("id_mpr_linea")) or None
+            if aid is None or oid is None or tid is None:
+                continue
+            grupo = (aid, oid, tid)
+            clave = (*grupo, lid)
+            clave_parte = (fila.get("id_mpr_parte"), *grupo)
+            if fila.get("es_ajuste"):
+                ajustes.append((clave, clave_parte, fila))
+            else:
+                lineas_por_parte[clave_parte].add(lid)
+                _sumar(clave, fila)
+
+        for (aid, oid, tid, lid), clave_parte, fila in ajustes:
+            if not (to_decimal_or_none(fila.get("cantidad")) or _CERO):
+                continue
+            if lid is None:
+                candidatas = lineas_por_parte[clave_parte]
+                if None not in candidatas and len(candidatas) == 1:
+                    lid = next(iter(candidatas))
+                elif None not in candidatas and len(candidatas) > 1:
+                    ambiguos.add((aid, oid, tid))
+                    continue
+            _sumar((aid, oid, tid, lid), fila)
+        for clave, celda in celdas.items():
+            celda["ajuste_sin_linea"] = clave[:3] in ambiguos
+        return {clave: celda for clave, celda in celdas.items() if celda["cantidad"] != 0}
+
+    if cursor is not None:
+        return _leer(cursor)
+    with mysql_cursor(base_empresa, dict_cursor=True) as propio_cursor:
+        return _leer(propio_cursor)
 
 
 def _pivot_saldo_produccion(
@@ -154,35 +264,31 @@ def _enriquecer_fila_operario(
     fila: Dict[str, Any],
     *,
     aid: int,
-    desglose_confirmado: Dict[Tuple[int, int, int], Dict[str, Any]],
-    clasificado_celdas: Dict[Tuple[int, int, int], Decimal],
-    borrador_celdas: Dict[Tuple[int, int, int], Dict[str, Decimal]],
+    desglose_confirmado: Dict[ClaveCeldaCC, Dict[str, Any]],
+    borrador_celdas: Dict[ClaveCeldaCC, Dict[str, Decimal]],
 ) -> None:
-    oid = to_int_or_none(fila.get("id_operario"))
-    tid = to_int_or_none(fila.get("id_mpr_turno"))
-    if oid is None or tid is None:
-        fila["clasificado_2da_scrap"] = _CERO
-        fila["clasificado_segunda"] = 0
-        fila["clasificado_segunda_docenas"] = 0
-        fila["clasificado_segunda_pares"] = 0
-        fila["clasificado_scrap"] = 0
-        fila["clasificado_scrap_docenas"] = 0
-        fila["clasificado_scrap_pares"] = 0
-        fila["borrador_segunda"] = _CERO
-        fila["borrador_scrap"] = _CERO
-        fila["editable_2da_scrap"] = False
-        return
-    clave = (aid, oid, tid)
+    clave = (aid, fila["id_operario"], fila["id_mpr_turno"], fila["id_mpr_linea"])
     conf = desglose_confirmado.get(clave, {})
     segunda = to_decimal_or_none(conf.get("segunda")) or _CERO
     scrap = to_decimal_or_none(conf.get("scrap")) or _CERO
-    fila["clasificado_2da_scrap"] = clasificado_celdas.get(clave, segunda + scrap)
+    clasificado = segunda + scrap
+    fila["clasificado_2da_scrap"] = clasificado
     fila["borrador_segunda"] = (borrador_celdas.get(clave) or {}).get("segunda", _CERO)
     fila["borrador_scrap"] = (borrador_celdas.get(clave) or {}).get("scrap", _CERO)
+    remanente = max(_CERO, fila["fabricado"] - clasificado)
+    fila["remanente_2da_scrap"] = remanente
+    fila["editable_2da_scrap"] = bool(
+        fila.get("desde_parte") and remanente > 0 and not fila.get("ajuste_sin_linea")
+    )
     _anotar_enteros_cantidad(fila, "clasificado_segunda", segunda)
     _anotar_enteros_cantidad(fila, "clasificado_scrap", scrap)
     _anotar_enteros_cantidad(fila, "clasificado_semi_op", conf.get("semi") or _CERO)
 
+
+def _nombre_linea(id_mpr_linea: Optional[int], nombre: Any = None) -> str:
+    if id_mpr_linea is None:
+        return "Sin línea registrada"
+    return str_or_default(nombre, f"Línea {id_mpr_linea}")
 
 def construir_bloques_cc_articulo(
     base_empresa: str,
@@ -193,7 +299,6 @@ def construir_bloques_cc_articulo(
     modo_roster: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Construye un bloque por artículo usando parte ∪ saldo ∪ ledger del día."""
-    from mpr.repositories.parte import acumular_celdas_clasificacion_maquina_turno
     from mpr.repositories.clasificacion_borrador import (
         listar_lineas_borrador_cc_consolidado,
         eliminar_borrador_legacy_fecha,
@@ -201,7 +306,6 @@ def construir_bloques_cc_articulo(
         tiene_borrador_cc_consolidado,
     )
     from mpr.repositories.transicion_lote import (
-        clasificado_segunda_scrap_por_celda_fecha,
         desglose_cc_confirmado_por_celda_fecha,
         semi_agregado_por_articulo_fecha,
     )
@@ -222,22 +326,22 @@ def construir_bloques_cc_articulo(
     if modo_roster is not None:
         solo_pendiente = not bool(modo_roster)
 
-    celdas = acumular_celdas_clasificacion_maquina_turno(base_empresa, fecha, None)
-    parte_por_fila: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
-    for (_maquina, aid, oid, tid), datos in celdas.items():
-        clave = (int(aid), int(oid), int(tid))
-        fila = parte_por_fila.setdefault(
-            clave,
-            {
-                "id_articulo": int(aid),
-                "id_operario": int(oid),
-                "id_mpr_turno": int(tid),
-                "operario_nombre": str_or_default(datos.get("operario_nombre"), "-"),
-                "turno_nombre": str_or_default(datos.get("turno_nombre"), "-"),
-                "fabricado": _CERO,
-            },
-        )
-        fila["fabricado"] += to_decimal_or_none(datos.get("cantidad")) or _CERO
+    celdas = acumular_celdas_cc_por_linea(base_empresa, fecha)
+    parte_por_fila: Dict[ClaveCeldaCC, Dict[str, Any]] = {}
+    for clave, datos in celdas.items():
+        aid, oid, tid, lid = clave
+        parte_por_fila[clave] = {
+            "id_articulo": aid,
+            "id_operario": oid,
+            "id_mpr_turno": tid,
+            "id_mpr_linea": lid,
+            "operario_nombre": str_or_default(datos.get("operario_nombre"), "-"),
+            "turno_nombre": str_or_default(datos.get("turno_nombre"), "-"),
+            "linea_nombre": _nombre_linea(lid, datos.get("linea_nombre")),
+            "fabricado": to_decimal_or_none(datos.get("cantidad")) or _CERO,
+            "desde_parte": True,
+            "ajuste_sin_linea": bool(datos.get("ajuste_sin_linea")),
+        }
 
     ids_parte = {clave[0] for clave in parte_por_fila}
     stock = _pivot_saldo_produccion(base_empresa)
@@ -262,12 +366,6 @@ def construir_bloques_cc_articulo(
             base_empresa, sorted(universo), list(marcas_incluidos)
         )
     descripciones = _fetch_descripciones_articulo(base_empresa, sorted(universo))
-    try:
-        clasificado_celdas = clasificado_segunda_scrap_por_celda_fecha(
-            base_empresa, fecha, sorted(universo)
-        )
-    except Exception:
-        clasificado_celdas = {}
     nombres_turno = _nombres_turno(base_empresa)
     try:
         borrador_nuevo = tiene_borrador_cc_consolidado(base_empresa, fecha)
@@ -292,11 +390,12 @@ def construir_bloques_cc_articulo(
             pass
     borrador_incompatible = False
     borrador_semi: Dict[int, Decimal] = {}
-    borrador_celdas: Dict[Tuple[int, int, int], Dict[str, Decimal]] = {}
+    borrador_celdas: Dict[ClaveCeldaCC, Dict[str, Decimal]] = {}
     for linea in lineas_borrador:
         aid_b = to_int_or_none(linea.get("id_articulo"))
         oid_b = to_int_or_none(linea.get("id_operario"))
         tid_b = to_int_or_none(linea.get("id_mpr_turno"))
+        lid_b = to_int_or_none(linea.get("id_mpr_linea")) or None
         if aid_b is None:
             continue
         if oid_b is None or tid_b is None:
@@ -305,7 +404,7 @@ def construir_bloques_cc_articulo(
                 + (to_decimal_or_none(linea.get("cant_semi")) or _CERO)
             )
             continue
-        borrador_celdas[(aid_b, oid_b, tid_b)] = {
+        borrador_celdas[(aid_b, oid_b, tid_b, lid_b)] = {
             "segunda": to_decimal_or_none(linea.get("cant_2da")) or _CERO,
             "scrap": to_decimal_or_none(linea.get("cant_scrap")) or _CERO,
         }
@@ -320,62 +419,49 @@ def construir_bloques_cc_articulo(
             continue
         filas = [
             dict(datos)
-            for (art, _op, _turno), datos in sorted(parte_por_fila.items())
+            for (art, _op, _turno, _linea), datos in parte_por_fila.items()
             if art == aid
         ]
         tenia_parte = bool(filas)
-        claves_parte = {
-            (int(fila["id_operario"]), int(fila["id_mpr_turno"]))
-            for fila in filas
-        }
-        for (art, oid, tid), conf in desglose_confirmado.items():
-            if art != aid or (oid, tid) in claves_parte:
+        for clave, conf in desglose_confirmado.items():
+            art, oid, tid, lid = clave
+            if art != aid or clave in parte_por_fila:
                 continue
             filas.append({
                 "id_articulo": aid,
                 "id_operario": oid,
                 "id_mpr_turno": tid,
-                "operario_nombre": str_or_default(
-                    conf.get("operario_nombre"), "-"
-                ),
+                "id_mpr_linea": lid,
+                "operario_nombre": str_or_default(conf.get("operario_nombre"), "-"),
                 "turno_nombre": nombres_turno.get(tid, "—"),
+                "linea_nombre": _nombre_linea(lid, conf.get("linea_nombre")),
                 "fabricado": _CERO,
                 "desde_parte": False,
                 "huerfano": False,
-                "editable_2da_scrap": False,
             })
         for fila in filas:
-            fila["desde_parte"] = (
-                tenia_parte
-                and (int(fila["id_operario"]), int(fila["id_mpr_turno"]))
-                in claves_parte
-            )
-            fila["editable_2da_scrap"] = bool(fila.get("desde_parte"))
             if fila.get("turno_nombre") in (None, "", "-") and fila.get("id_mpr_turno"):
-                fila["turno_nombre"] = nombres_turno.get(
-                    int(fila["id_mpr_turno"]), "—"
-                )
+                fila["turno_nombre"] = nombres_turno.get(int(fila["id_mpr_turno"]), "—")
             _enriquecer_fila_operario(
                 fila,
                 aid=aid,
                 desglose_confirmado=desglose_confirmado,
-                clasificado_celdas=clasificado_celdas,
                 borrador_celdas=borrador_celdas,
             )
         filas.sort(
             key=lambda f: (
                 str(f.get("turno_nombre") or ""),
                 str(f.get("operario_nombre") or ""),
+                f.get("id_mpr_linea") is None,
+                str(f.get("linea_nombre") or ""),
+                f.get("id_mpr_linea") or 0,
             )
         )
         if solo_pendiente:
             filas_pendientes = [
-                fila
-                for fila in filas
-                if (
-                    to_decimal_or_none(fila.get("clasificado_2da_scrap"))
-                    or _CERO
-                ) <= 0
+                fila for fila in filas
+                if not fila["clasificado_2da_scrap"]
+                or fila["remanente_2da_scrap"] > 0
             ]
             confirmadas_ocultas += len(filas) - len(filas_pendientes)
             filas = filas_pendientes
@@ -385,6 +471,8 @@ def construir_bloques_cc_articulo(
                 "id_articulo": aid,
                 "id_operario": None,
                 "id_mpr_turno": None,
+                "id_mpr_linea": None,
+                "linea_nombre": "—",
                 "operario_nombre": (
                     "Sin operario en el parte" if huerfano else "—"
                 ),
@@ -418,7 +506,7 @@ def construir_bloques_cc_articulo(
             ),
             "filas": filas,
             "ini_semi_input": _enteros_docenas_pares(
-                borrador_semi.get(aid, _CERO)
+                _CERO if semi_dia else borrador_semi.get(aid, _CERO)
             )[0],
         }
         _anotar_enteros_cantidad(bloque, "saldo_produccion", saldo)
@@ -454,7 +542,11 @@ def construir_bloques_cc_articulo(
         "bloques": bloques,
         "filas": filas_legacy,
         "filas_vacio": not bloques,
-        "hay_filas_editables": any(not b["solo_lectura"] for b in bloques),
+        "hay_filas_editables": any(
+            not b["solo_lectura"] and (
+                not b["semi_mostrar"] or any(f["editable_2da_scrap"] for f in b["filas"])
+            ) for b in bloques
+        ),
         "confirmadas_ocultas": confirmadas_ocultas,
         "bloqueos": [],
         "requiere_fecha": False,
@@ -472,98 +564,26 @@ def construir_bloques_cc_articulo(
 
 
 def _saldo_produccion_articulo(
-    id_articulo: int,
-    base_empresa: str,
-    *,
-    cursor=None,
-    for_update: bool = True,
+    id_articulo: int, base_empresa: str, *, cursor, for_update: bool = True,
 ) -> Decimal:
-    """Obtiene el saldo Producción del artículo; C1 agrega ``FOR UPDATE``."""
-    propio = cursor is None
-    conn = None
-    if propio:
-        conn = get_connection(base_empresa)
-        cursor = conn.cursor()
-    try:
-        cursor.execute(
-            """
-            SELECT COALESCE(SUM(sd.saldo), 0) AS saldo
-            FROM stock_deposito sd
-            INNER JOIN deposito d ON d.CodDeposito = sd.id_deposito
-            WHERE sd.id_articulo = %s
-              AND d.tipo_mpr = %s
-              AND COALESCE(d.anulado, 'No') = 'No'
-            FOR UPDATE
-            """ if for_update else """
-            SELECT COALESCE(SUM(sd.saldo), 0) AS saldo
-            FROM stock_deposito sd
-            INNER JOIN deposito d ON d.CodDeposito = sd.id_deposito
-            WHERE sd.id_articulo = %s
-              AND d.tipo_mpr = %s
-              AND COALESCE(d.anulado, 'No') = 'No'
-            """,
-            [int(id_articulo), TIPO_MPR_PRODUCCION],
-        )
-        row = cursor.fetchone()
-        valor = row.get("saldo") if isinstance(row, dict) else (row[0] if row else 0)
-        return to_decimal_or_none(valor) or _CERO
-    finally:
-        if propio and conn is not None:
-            conn.close()
-
-
-def _es_huerfano(base_empresa: str, fecha: date, id_articulo: int) -> bool:
-    from mpr.repositories.parte import acumular_celdas_clasificacion_maquina_turno
-
-    celdas = acumular_celdas_clasificacion_maquina_turno(base_empresa, fecha, None)
-    return not any(int(clave[1]) == int(id_articulo) for clave in celdas)
-
-
-def _celda_parte_existe(
-    base_empresa: str,
-    fecha: date,
-    id_articulo: int,
-    id_operario: int,
-    id_mpr_turno: int,
-) -> bool:
-    from mpr.repositories.parte import acumular_celdas_clasificacion_maquina_turno
-
-    celdas = acumular_celdas_clasificacion_maquina_turno(base_empresa, fecha, None)
-    return any(
-        int(clave[1]) == int(id_articulo)
-        and int(clave[2]) == int(id_operario)
-        and int(clave[3]) == int(id_mpr_turno)
-        for clave in celdas
+    """Bloquea las filas de stock reales antes de leer/confirmar el artículo."""
+    bloqueo = " FOR UPDATE" if for_update else ""
+    cursor.execute(
+        f"""
+        SELECT sd.saldo
+        FROM stock_deposito sd
+        INNER JOIN deposito d ON d.CodDeposito = sd.id_deposito
+        WHERE sd.id_articulo = %s
+          AND d.tipo_mpr = %s
+          AND COALESCE(d.anulado, 'No') = 'No'
+        ORDER BY sd.id_deposito{bloqueo}
+        """,
+        [int(id_articulo), TIPO_MPR_PRODUCCION],
     )
-
-
-def _atribuible_2da_scrap(
-    base_empresa: str,
-    fecha: date,
-    id_articulo: int,
-    id_operario: int,
-    id_mpr_turno: int,
-) -> Decimal:
-    """Calcula el remanente atribuible a 2da/scrap del operario y turno."""
-    from mpr.repositories.parte import acumular_celdas_clasificacion_maquina_turno
-    from mpr.repositories.transicion_lote import (
-        clasificado_segunda_scrap_por_celda_fecha,
-    )
-
-    fabricado = sum(
-        (
-            to_decimal_or_none(datos.get("cantidad")) or _CERO
-            for clave, datos in acumular_celdas_clasificacion_maquina_turno(
-                base_empresa, fecha, None
-            ).items()
-            if clave[1:] == (id_articulo, id_operario, id_mpr_turno)
-        ),
-        _CERO,
-    )
-    clasificado = clasificado_segunda_scrap_por_celda_fecha(
-        base_empresa, fecha, [id_articulo]
-    ).get((id_articulo, id_operario, id_mpr_turno), _CERO)
-    return max(_CERO, fabricado - clasificado)
+    return sum((
+        to_decimal_or_none(row.get("saldo") if isinstance(row, dict) else row[0]) or _CERO
+        for row in cursor.fetchall() or []
+    ), _CERO)
 
 
 def _transferir_cc_en_cursor(
@@ -578,6 +598,8 @@ def _transferir_cc_en_cursor(
     id_operario: Optional[int],
     operario_nombre: Optional[str],
     id_mpr_turno: Optional[int],
+    id_mpr_linea: Optional[int] = None,
+    id_solicitud_cc: Optional[str] = None,
 ) -> Tuple[int, str]:
     """Mueve stock y registra ledger dentro de la misma transacción CC."""
     from mpr.repositories.transicion_lote import crear_transicion_lote_en_cursor
@@ -607,63 +629,11 @@ def _transferir_cc_en_cursor(
         operario_nombre=operario_nombre,
         fecha_produccion=fecha,
         id_mpr_turno=id_mpr_turno,
+        id_mpr_linea=id_mpr_linea,
+        id_solicitud_cc=id_solicitud_cc,
         cantidad_extra=_CERO,
     )
     return codigo, comprobante or ""
-
-
-def _borrador_lineas_articulo(
-    base_empresa: str,
-    fecha: date,
-    id_articulo: int,
-    *,
-    eliminar: bool = True,
-) -> List[Dict[str, Any]]:
-    """Lista o elimina únicamente líneas 007 del artículo confirmado."""
-    with get_connection(base_empresa) as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT l.*
-            FROM mpr_cc_borrador b
-            INNER JOIN mpr_cc_borrador_linea l
-              ON l.id_mpr_cc_borrador = b.id_mpr_cc_borrador
-            WHERE b.fecha_produccion = %s AND l.id_articulo = %s
-            """,
-            [fecha, int(id_articulo)],
-        )
-        columnas = [c[0] for c in (cursor.description or [])]
-        filas = [
-            row if isinstance(row, dict) else dict(zip(columnas, row))
-            for row in (cursor.fetchall() or [])
-        ]
-        if eliminar:
-            from mpr.repositories.clasificacion_borrador import (
-                eliminar_borrador_cc_articulo,
-            )
-
-            eliminar_borrador_cc_articulo(
-                base_empresa, fecha, int(id_articulo), cursor=cursor
-            )
-            conn.commit()
-        return filas
-
-
-def _nombre_operario_parte(
-    base_empresa: str,
-    fecha: date,
-    id_articulo: int,
-    id_operario: int,
-    id_mpr_turno: int,
-) -> str:
-    from mpr.repositories.parte import acumular_celdas_clasificacion_maquina_turno
-
-    for clave, datos in acumular_celdas_clasificacion_maquina_turno(
-        base_empresa, fecha, None
-    ).items():
-        if clave[1:] == (id_articulo, id_operario, id_mpr_turno):
-            return str_or_default(datos.get("operario_nombre"), "-")
-    return "-"
 
 
 def confirmar_cc_consolidado(
@@ -671,45 +641,65 @@ def confirmar_cc_consolidado(
     id_usuario: int,
     fecha: date,
     payload: Dict[int, Dict[str, Any]],
+    *,
+    id_solicitud_cc: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Confirma cada artículo en una transacción MySQL independiente."""
-    resultado: Dict[str, Any] = {"ok": [], "errores": [], "comprobantes": []}
+    """Confirma cada artículo en una transacción MySQL y deduplica reenvíos."""
+    from mpr.repositories.clasificacion_borrador import eliminar_borrador_cc_articulo
+    from mpr.repositories.transicion_lote import (
+        cc_solicitud_confirmada_en_cursor,
+        clasificado_segunda_scrap_por_celda_fecha,
+    )
 
-    def _comprobante_transferencia(valor: Any) -> str:
-        if isinstance(valor, tuple) and len(valor) >= 2:
-            return str_or_default(valor[1], "")
-        return ""
+    resultado: Dict[str, Any] = {"ok": [], "errores": [], "comprobantes": []}
+    if id_solicitud_cc:
+        try:
+            id_solicitud_cc = str(UUID(str(id_solicitud_cc)))
+        except (TypeError, ValueError):
+            resultado["errores"] = [
+                (aid, "La identificación del intento es inválida. Recargá la pantalla.")
+                for aid in (payload or {})
+            ]
+            return resultado
 
     for id_articulo_raw, datos in (payload or {}).items():
         aid = to_int_or_none(id_articulo_raw)
-        if aid is None:
+        if not aid or aid <= 0:
             resultado["errores"].append((id_articulo_raw, "Artículo inválido."))
             continue
         semi = to_decimal_or_none((datos or {}).get("semi")) or _CERO
-        lineas_validas: List[Tuple[int, int, str, Decimal]] = []
+        lineas_validas: List[Tuple[int, int, Optional[int], str, Decimal]] = []
         error_validacion: Optional[str] = None
-        if semi < 0:
-            error_validacion = "La cantidad de Semi no puede ser negativa."
+        if not semi.is_finite() or semi < 0:
+            error_validacion = "La cantidad de Semi debe ser válida y no negativa."
         for linea in (datos or {}).get("lineas", []):
-            if len(linea) != 4:
+            if len(linea) not in (4, 5):
                 error_validacion = "La línea de clasificación es inválida."
                 break
             oid = to_int_or_none(linea[0])
             tid = to_int_or_none(linea[1])
             destino = str(linea[2])
             cantidad = to_decimal_or_none(linea[3])
-            if oid is None or tid is None or destino not in {"2da", "scrap"}:
+            lid = to_int_or_none(linea[4]) if len(linea) == 5 else None
+            if len(linea) == 5 and (lid is None or lid <= 0):
+                error_validacion = "La línea de producción es inválida."
+                break
+            if not oid or oid <= 0 or not tid or tid <= 0 or destino not in {"2da", "scrap"}:
                 error_validacion = "Falta operario o turno válido para 2da/desperdicio."
                 break
-            if cantidad is None or cantidad < 0:
-                error_validacion = "Las cantidades no pueden ser negativas."
+            if cantidad is None or not cantidad.is_finite() or cantidad < 0:
+                error_validacion = "Las cantidades deben ser válidas y no negativas."
                 break
             if cantidad > 0:
-                lineas_validas.append((oid, tid, destino, cantidad))
+                lineas_validas.append((oid, tid, lid, destino, cantidad))
         if error_validacion:
             resultado["errores"].append((aid, error_validacion))
             continue
 
+        total = semi + sum((linea[4] for linea in lineas_validas), _CERO)
+        if total <= 0:
+            continue
+        comprobantes = []
         try:
             with get_connection(base_empresa) as conn:
                 conn.autocommit(False)
@@ -718,94 +708,92 @@ def confirmar_cc_consolidado(
                     saldo = _saldo_produccion_articulo(
                         aid, base_empresa, cursor=cursor, for_update=True
                     )
-                    total = semi + sum((linea[3] for linea in lineas_validas), _CERO)
+                    if id_solicitud_cc and cc_solicitud_confirmada_en_cursor(
+                        cursor, id_solicitud_cc, aid, fecha, int(id_usuario)
+                    ):
+                        conn.commit()
+                        resultado["ok"].append(aid)
+                        continue
                     if total > saldo:
                         raise ValueError(
                             f"La cantidad total ({total}) supera el saldo Producción disponible ({saldo})."
                         )
-                    huerfano = (
-                        _es_huerfano(base_empresa, fecha, aid)
-                        if lineas_validas
-                        else False
-                    )
-                    if huerfano and lineas_validas:
-                        raise ValueError(
-                            "El artículo no tiene parte del día; solo permite clasificar Semi."
-                        )
-                    for oid, tid, _destino, _cantidad in lineas_validas:
-                        if not _celda_parte_existe(
-                            base_empresa, fecha, aid, oid, tid
-                        ):
-                            raise ValueError(
-                                "La 2da/desperdicio no corresponde a un operario y turno del parte."
-                            )
-                    post_por_celda: Dict[Tuple[int, int], Decimal] = defaultdict(Decimal)
-                    for oid, tid, _destino, cantidad in lineas_validas:
-                        post_por_celda[(oid, tid)] += cantidad
-                    for (oid, tid), cantidad_post in post_por_celda.items():
-                        atribuible = _atribuible_2da_scrap(
-                            base_empresa, fecha, aid, oid, tid
-                        )
-                        if cantidad_post > atribuible:
-                            raise ValueError(
-                                "La 2da/desperdicio supera lo fabricado por el operario en el parte."
-                            )
 
-                    # Las líneas por operario se ejecutan primero; cualquier fallo
-                    # impide incluso intentar el Semi dentro de esta transacción.
-                    for oid, tid, destino, cantidad in lineas_validas:
-                        tipo_destino = (
-                            TIPO_MPR_2DA_SELECCION
-                            if destino == "2da"
-                            else TIPO_MPR_SCRAP
+                    celdas: Dict[ClaveCeldaCC, Dict[str, Any]] = {}
+                    if lineas_validas:
+                        celdas = acumular_celdas_cc_por_linea(
+                            base_empresa, fecha, id_articulo=aid, cursor=cursor
                         )
-                        comprobante = _comprobante_transferencia(_transferir_cc_en_cursor(
+                        if not celdas:
+                            raise ValueError(
+                                "El artículo no tiene parte aprobado del día; solo permite clasificar Semi."
+                            )
+                        clasificadas = clasificado_segunda_scrap_por_celda_fecha(
+                            base_empresa, fecha, [aid], cursor=cursor
+                        )
+                        pedidos: Dict[ClaveCeldaCC, Decimal] = defaultdict(Decimal)
+                        for oid, tid, lid, _destino, cantidad in lineas_validas:
+                            pedidos[(aid, oid, tid, lid)] += cantidad
+                        for clave, cantidad_post in pedidos.items():
+                            celda = celdas.get(clave)
+                            if not celda:
+                                raise ValueError(
+                                    "La 2da/desperdicio no corresponde al operario, turno y línea "
+                                    "registrados en el parte."
+                                )
+                            if celda.get("ajuste_sin_linea"):
+                                raise ValueError(
+                                    "Hay un ajuste histórico sin línea que impide conocer lo fabricado "
+                                    "en cada línea del operario."
+                                )
+                            fabricado = to_decimal_or_none(celda.get("cantidad")) or _CERO
+                            disponible = max(_CERO, fabricado - clasificadas.get(clave, _CERO))
+                            if cantidad_post > disponible:
+                                nombre_linea = _nombre_linea(clave[3], celda.get("linea_nombre"))
+                                raise ValueError(
+                                    f"La 2da/desperdicio supera lo fabricado por el operario en el "
+                                    f"parte de {nombre_linea} (quedan {disponible} pares)."
+                                )
+
+                    # Segunda y Scrap primero. Si cualquier movimiento falla,
+                    # se revierten todos los movimientos y el borrador del artículo.
+                    movimientos = [
+                        (
+                            TIPO_MPR_2DA_SELECCION if destino == "2da" else TIPO_MPR_SCRAP,
+                            cantidad, oid, tid, lid,
+                            str_or_default(celdas[(aid, oid, tid, lid)].get("operario_nombre"), "-"),
+                        )
+                        for oid, tid, lid, destino, cantidad in lineas_validas
+                    ]
+                    if semi > 0:
+                        movimientos.append((TIPO_MPR_SEMI_ELABORADO, semi, None, None, None, None))
+                    for destino, cantidad, oid, tid, lid, nombre_op in movimientos:
+                        transferencia = _transferir_cc_en_cursor(
                             cursor=cursor,
                             base_empresa=base_empresa,
                             id_usuario=int(id_usuario),
                             id_articulo=aid,
-                            tipo_destino=tipo_destino,
+                            tipo_destino=destino,
                             cantidad=cantidad,
                             fecha=fecha,
                             id_operario=oid,
-                            operario_nombre=_nombre_operario_parte(
-                                base_empresa, fecha, aid, oid, tid
-                            ),
+                            operario_nombre=nombre_op,
                             id_mpr_turno=tid,
-                        ))
-                        if comprobante:
-                            resultado["comprobantes"].append(comprobante)
-                    if semi > 0:
-                        comprobante = _comprobante_transferencia(_transferir_cc_en_cursor(
-                            cursor=cursor,
-                            base_empresa=base_empresa,
-                            id_usuario=int(id_usuario),
-                            id_articulo=aid,
-                            tipo_destino=TIPO_MPR_SEMI_ELABORADO,
-                            cantidad=semi,
-                            fecha=fecha,
-                            id_operario=None,
-                            operario_nombre=None,
-                            id_mpr_turno=None,
-                        ))
-                        if comprobante:
-                            resultado["comprobantes"].append(comprobante)
+                            id_mpr_linea=lid,
+                            id_solicitud_cc=id_solicitud_cc,
+                        )
+                        if isinstance(transferencia, tuple) and transferencia[1]:
+                            comprobantes.append(transferencia[1])
+                    eliminar_borrador_cc_articulo(base_empresa, fecha, aid, cursor=cursor)
                     conn.commit()
                 except Exception:
                     conn.rollback()
                     raise
-            _borrador_lineas_articulo(
-                base_empresa, fecha, aid, eliminar=True
-            )
-            try:
-                from mpr.repositories.clasificacion_borrador import (
-                    eliminar_borrador_legacy_fecha,
-                )
-
-                eliminar_borrador_legacy_fecha(base_empresa, fecha)
-            except Exception:
-                pass
+                finally:
+                    cursor.close()
+                    conn.autocommit(True)
             resultado["ok"].append(aid)
+            resultado["comprobantes"].extend(comprobantes)
         except Exception as exc:
             resultado["errores"].append((aid, str(exc)))
     return resultado

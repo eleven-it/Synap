@@ -17,13 +17,15 @@ ClaveLineaBorrador = Tuple[int, int, int, int]
 
 
 def normalizar_linea_cc_borrador(linea: Dict[str, Any]) -> Dict[str, Any]:
-    """Normaliza una línea 007 y traduce el centinela Semi 0 a ``None``."""
+    """Normaliza los centinelas de Semi y de la línea histórica a ``None``."""
     id_operario = to_int_or_none(linea.get("id_operario"))
     id_turno = to_int_or_none(linea.get("id_mpr_turno"))
+    id_linea = to_int_or_none(linea.get("id_mpr_linea"))
     return {
         "id_articulo": to_int_or_none(linea.get("id_articulo")),
         "id_operario": id_operario if id_operario and id_operario > 0 else None,
         "id_mpr_turno": id_turno if id_turno and id_turno > 0 else None,
+        "id_mpr_linea": id_linea if id_linea and id_linea > 0 else None,
         "cant_semi": to_decimal_or_none(linea.get("cant_semi")) or Decimal("0"),
         "cant_2da": to_decimal_or_none(linea.get("cant_2da")) or Decimal("0"),
         "cant_scrap": to_decimal_or_none(linea.get("cant_scrap")) or Decimal("0"),
@@ -32,23 +34,25 @@ def normalizar_linea_cc_borrador(linea: Dict[str, Any]) -> Dict[str, Any]:
 
 def _lineas_cc_consolidado_validas(lineas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Separa Semi consolidado de 2da/scrap y aplica el centinela MySQL."""
-    acumulado: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
+    acumulado: Dict[Tuple[int, int, int, int], Dict[str, Any]] = {}
 
     def _sumar(
         aid: int,
         oid: int,
         tid: int,
+        lid: int,
         *,
         semi: Decimal = Decimal("0"),
         segunda: Decimal = Decimal("0"),
         scrap: Decimal = Decimal("0"),
     ) -> None:
         destino = acumulado.setdefault(
-            (aid, oid, tid),
+            (aid, oid, tid, lid),
             {
                 "id_articulo": aid,
                 "id_operario": oid,
                 "id_mpr_turno": tid,
+                "id_mpr_linea": lid,
                 "cant_semi": Decimal("0"),
                 "cant_2da": Decimal("0"),
                 "cant_scrap": Decimal("0"),
@@ -65,13 +69,13 @@ def _lineas_cc_consolidado_validas(lineas: List[Dict[str, Any]]) -> List[Dict[st
             continue
         semi = normalizada["cant_semi"]
         if semi > 0:
-            _sumar(aid, 0, 0, semi=semi)
+            _sumar(aid, 0, 0, 0, semi=semi)
         segunda = normalizada["cant_2da"]
         scrap = normalizada["cant_scrap"]
         oid = normalizada["id_operario"]
         tid = normalizada["id_mpr_turno"]
         if (segunda > 0 or scrap > 0) and oid is not None and tid is not None:
-            _sumar(aid, oid, tid, segunda=segunda, scrap=scrap)
+            _sumar(aid, oid, tid, normalizada["id_mpr_linea"] or 0, segunda=segunda, scrap=scrap)
     return list(acumulado.values())
 
 
@@ -130,15 +134,16 @@ def upsert_borrador_cc_consolidado(
             cursor.execute(
                 """
                 INSERT INTO mpr_cc_borrador_linea (
-                    id_mpr_cc_borrador, id_articulo, id_operario, id_mpr_turno,
+                    id_mpr_cc_borrador, id_articulo, id_operario, id_mpr_turno, id_mpr_linea,
                     cant_semi, cant_2da, cant_scrap
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 [
                     id_borrador,
                     linea["id_articulo"],
                     linea["id_operario"],
                     linea["id_mpr_turno"],
+                    linea["id_mpr_linea"],
                     linea["cant_semi"],
                     linea["cant_2da"],
                     linea["cant_scrap"],
@@ -158,13 +163,13 @@ def listar_lineas_borrador_cc_consolidado(
     with mysql_cursor(base, dict_cursor=True) as cursor:
         cursor.execute(
             """
-            SELECT l.id_articulo, l.id_operario, l.id_mpr_turno,
+            SELECT l.id_articulo, l.id_operario, l.id_mpr_turno, l.id_mpr_linea,
                    l.cant_semi, l.cant_2da, l.cant_scrap
             FROM mpr_cc_borrador b
             INNER JOIN mpr_cc_borrador_linea l
               ON l.id_mpr_cc_borrador = b.id_mpr_cc_borrador
             WHERE b.fecha_produccion = %s
-            ORDER BY l.id_articulo, l.id_operario, l.id_mpr_turno
+            ORDER BY l.id_articulo, l.id_operario, l.id_mpr_turno, l.id_mpr_linea
             """,
             [f_prod],
         )
@@ -213,7 +218,12 @@ def tiene_borrador_cc_consolidado(base_empresa: str, fecha: date) -> bool:
         return False
     with mysql_cursor(base) as cursor:
         cursor.execute(
-            "SELECT 1 FROM mpr_cc_borrador WHERE fecha_produccion = %s LIMIT 1",
+            """
+            SELECT 1 FROM mpr_cc_borrador b
+            INNER JOIN mpr_cc_borrador_linea l
+              ON l.id_mpr_cc_borrador = b.id_mpr_cc_borrador
+            WHERE b.fecha_produccion = %s LIMIT 1
+            """,
             [f_prod],
         )
         return cursor.fetchone() is not None

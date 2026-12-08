@@ -5690,22 +5690,23 @@ def actualizar_deposito_suma_stock(base_empresa: str, cod_deposito: int, valor: 
         return False, str(e)
 
 
-def _get_deposito_por_tipo_mpr(base_empresa: str, tipo: str) -> Optional[int]:
-    """Devuelve CodDeposito del depósito que tiene tipo_mpr = tipo, o None."""
+def _get_deposito_por_tipo_mpr(base_empresa: str, tipo: str, *, cursor=None) -> Optional[int]:
+    """Busca el depósito sin abrir otra transacción si el llamante tiene cursor."""
     if not (base_empresa or "").strip() or not tipo:
         return None
+    if cursor is not None:
+        tbl = _nombre_tabla(cursor, "deposito")
+        if not tbl:
+            return None
+        cursor.execute(
+            f"SELECT CodDeposito FROM {tbl} WHERE tipo_mpr = %s AND COALESCE(anulado, 'No') = 'No' LIMIT 1",
+            [tipo],
+        )
+        row = cursor.fetchone()
+        return to_int_or_none(row.get("CodDeposito") if isinstance(row, dict) else row[0]) if row else None
     try:
-        with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
-            tbl = _nombre_tabla(cursor, "deposito")
-            if not tbl:
-                return None
-            cursor.execute(
-                f"SELECT CodDeposito FROM {tbl} WHERE tipo_mpr = %s AND COALESCE(anulado, 'No') = 'No' LIMIT 1",
-                [tipo],
-            )
-            row = cursor.fetchone()
-            if row:
-                return to_int_or_none(row.get("CodDeposito") if isinstance(row, dict) else row[0])
+        with mysql_cursor(base_empresa, dict_cursor=True) as lectura:
+            return _get_deposito_por_tipo_mpr(base_empresa, tipo, cursor=lectura)
     except Exception as e:
         logger.warning("Error al obtener depósito tipo_mpr=%s en %s: %s", tipo, base_empresa, e)
     return None
@@ -17148,6 +17149,15 @@ def listar_roster_semana(
                 )
             id_turno = int(asig["id_mpr_turno"])
             id_linea_override = to_int_or_none(asig.get("id_mpr_linea"))
+            id_linea_habitual = to_int_or_none(asig.get("id_linea_habitual"))
+            if "id_linea_habitual" not in asig:
+                id_linea_efectiva = resolver_linea_operario(
+                    base_empresa, op_id,
+                    fecha_obj if isinstance(fecha_obj, date) else fecha_lunes,
+                    id_turno=id_turno,
+                )
+            else:
+                id_linea_efectiva = id_linea_override or id_linea_habitual
             if op_id not in asignaciones_dict:
                 asignaciones_dict[op_id] = {}
             asignaciones_dict[op_id].setdefault(fecha_key, []).append({
@@ -17157,12 +17167,17 @@ def listar_roster_semana(
                 "nombre_linea_override": (
                     str(asig.get("nombre_linea") or "") if id_linea_override else None
                 ),
-                "id_linea_efectiva": resolver_linea_operario(
-                    base_empresa,
-                    op_id,
-                    fecha_obj if isinstance(fecha_obj, date) else fecha_lunes,
-                    id_turno=id_turno,
+                "id_linea_efectiva": id_linea_efectiva,
+                "nombre_linea_efectiva": str(
+                    (asig.get("nombre_linea") if id_linea_override else asig.get("nombre_linea_habitual"))
+                    or ""
                 ),
+                "id_linea_habitual": id_linea_habitual,
+                "nombre_linea_habitual": str(asig.get("nombre_linea_habitual") or ""),
+                "lineas_apoyo": [
+                    apoyo for apoyo in asig.get("lineas_apoyo", [])
+                    if apoyo["id"] != id_linea_efectiva
+                ],
             })
         for _op_id, por_fecha in asignaciones_dict.items():
             for _fecha_key, turnos in por_fecha.items():
@@ -17196,12 +17211,12 @@ def listar_roster_semana(
 def _operario_tiene_excepcion_semana(
     asignaciones_op: Dict[str, List[Dict[str, Any]]],
 ) -> bool:
-    """True si el operario tiene override de línea o 2+ turnos algún día de la semana."""
+    """True si algún día tiene apoyos, línea principal reasignada o 2+ turnos."""
     for turnos in (asignaciones_op or {}).values():
         if len(turnos) >= 2:
             return True
         for turno_item in turnos:
-            if turno_item.get("id_linea_override"):
+            if turno_item.get("id_linea_override") or turno_item.get("lineas_apoyo"):
                 return True
     return False
 
@@ -17374,9 +17389,8 @@ def operarios_roster_por_linea(
     """
     Nombres de operarios del roster agrupados por línea y franja horaria.
 
-    La línea efectiva de cada operario respeta la misma regla que la carga móvil:
-    override diario de ``mpr_roster_dia`` > línea habitual vigente en
-    ``mpr_operario_linea``. Solo devuelve las líneas solicitadas.
+    Usa la principal efectiva (override o habitual) y los apoyos activos
+    del turno. Solo devuelve las líneas solicitadas.
     """
     lineas = {
         id_linea
@@ -17409,11 +17423,15 @@ def operarios_roster_por_linea(
             id_operario = to_int_or_none(fila.get("id_operario"))
             if id_operario is None:
                 continue
-            id_linea = (
+            principal = (
                 to_int_or_none(fila.get("id_mpr_linea"))
                 or lineas_habituales.get(id_operario)
             )
-            if id_linea not in lineas:
+            asignadas = {
+                principal,
+                *(apoyo["id"] for apoyo in fila.get("lineas_apoyo", []) if apoyo.get("activo")),
+            } & lineas
+            if not asignadas:
                 continue
             id_turno = to_int_or_none(fila.get("id_mpr_turno"))
             turno = turnos_por_id.get(id_turno) or {}
@@ -17423,7 +17441,8 @@ def operarios_roster_por_linea(
             )
             nombre = nombres_por_id.get(id_operario) or ""
             if franja and nombre:
-                agrupados[id_linea][franja].append(nombre.upper())
+                for id_linea in asignadas:
+                    agrupados[id_linea][franja].append(nombre.upper())
         for id_linea, por_franja in agrupados.items():
             for franja, nombres in por_franja.items():
                 resultado[id_linea][franja] = ", ".join(dict.fromkeys(nombres))
@@ -17645,7 +17664,7 @@ def asignar_turno_roster(
         if not linea.get("activo"):
             return False, "La línea de override está inactiva."
     try:
-        from mpr.repositories.turno_roster import roster_turno_asignado, upsert_roster
+        from mpr.repositories.turno_roster import CambioRosterBloqueado, roster_turno_asignado, upsert_roster
 
         ya_asignado = roster_turno_asignado(
             base_empresa, fecha_obj, id_operario, id_turno_norm
@@ -17656,10 +17675,16 @@ def asignar_turno_roster(
         )
         if motivo:
             return False, motivo
+        if ya_asignado and id_linea_norm is not None:
+            return set_linea_override_roster(
+                base_empresa, fecha_str, id_operario, id_turno_norm, id_linea_norm,
+            )
         upsert_roster(
             base_empresa, fecha_obj, id_operario, id_turno_norm, id_mpr_linea=id_linea_norm
         )
         return True, None
+    except CambioRosterBloqueado as e:
+        return False, str(e)
     except IntegrityError as e:
         logger.error("IntegrityError al asignar turno roster en %s: %s", base_empresa, e, exc_info=True)
         return False, "Error de integridad al asignar el turno."
@@ -17674,11 +17699,11 @@ def set_linea_override_roster(
     id_operario: int,
     id_turno: int,
     id_linea: Optional[int] = None,
+    ids_linea_apoyo: Optional[List[Any]] = None,
 ) -> Tuple[bool, Optional[str]]:
-    """
-    Fija o limpia (``id_linea=None``) el override de línea para fecha+operario+turno.
-    Solo modifica ``id_mpr_linea``; requiere turno ya asignado en el roster.
-    """
+    """Edita principal y, si se envían, sus apoyos en un turno ya asignado."""
+    from mpr.repositories.turno_roster import actualizar_lineas_roster, roster_turno_asignado
+
     if not (base_empresa or "").strip():
         return False, "Empresa inválida."
     fecha_obj, error = _parse_fecha_ddmmaaaa(fecha_str)
@@ -17690,35 +17715,36 @@ def set_linea_override_roster(
     if not obtener_operario(base_empresa, id_operario):
         return False, "Operario no encontrado."
     id_linea_norm = to_int_or_none(id_linea)
-    if id_linea_norm is not None:
-        from mpr.repositories.maquina_linea import obtener_linea
+    if id_linea not in (None, "") and (
+        id_linea_norm is None or type(id_linea) not in (int, str) or id_linea_norm < 1
+    ):
+        return False, "Línea principal inválida."
+    apoyos = None
+    if ids_linea_apoyo is not None:
+        apoyos = []
+        for valor in ids_linea_apoyo:
+            lid = to_int_or_none(valor)
+            if lid is None or type(valor) not in (int, str) or lid < 1:
+                return False, "Línea de apoyo inválida."
+            apoyos.append(lid)
+        if len(apoyos) != len(set(apoyos)):
+            return False, "No se puede repetir una línea de apoyo."
 
-        linea = obtener_linea(base_empresa, id_linea_norm)
-        if not linea:
-            return False, "Línea no encontrada."
-        if not linea.get("activo"):
-            return False, "La línea está inactiva."
-    from mpr.repositories.turno_roster import roster_turno_asignado, update_roster_linea
-
-    if not roster_turno_asignado(base_empresa, fecha_obj, id_operario, id_turno_norm):
-        return False, "El operario no tiene ese turno asignado en esa fecha."
-    motivo = _motivo_bloqueo_roster_celda(
-        base_empresa, fecha_obj, id_operario, id_turno_norm
-    )
-    if motivo:
-        return False, motivo
     try:
-        filas = update_roster_linea(
-            base_empresa, fecha_obj, id_operario, id_turno_norm, id_linea_norm
+        if not roster_turno_asignado(base_empresa, fecha_obj, id_operario, id_turno_norm):
+            return False, "El operario no tiene ese turno asignado en esa fecha."
+        motivo = _motivo_bloqueo_roster_celda(base_empresa, fecha_obj, id_operario, id_turno_norm)
+        if motivo:
+            return False, motivo
+        motivo = actualizar_lineas_roster(
+            base_empresa, fecha_obj, id_operario, id_turno_norm, id_linea_norm, apoyos,
         )
-        if filas == 0:
-            return False, "No se pudo actualizar la línea del roster."
-        return True, None
+        return (False, motivo) if motivo else (True, None)
     except Exception as e:
         logger.error(
-            "Error al fijar override línea roster en %s: %s", base_empresa, e, exc_info=True
+            "Error al fijar líneas del roster en %s: %s", base_empresa, e, exc_info=True
         )
-        return False, "Error al actualizar la línea del roster."
+        return False, "Error al actualizar las líneas del roster."
 
 
 def _resumen_asignacion_masiva_vacio() -> Dict[str, Any]:
@@ -17892,6 +17918,7 @@ def asignar_turno_roster_rango(
 
     try:
         from mpr.repositories.turno_roster import (
+            CambioRosterBloqueado,
             eliminar_roster_turno,
             roster_turno_asignado,
             turnos_del_operario_dia,
@@ -17912,6 +17939,67 @@ def asignar_turno_roster_rango(
                     resumen["omitidos_con_turno"] += 1
                     continue
 
+                ya_asignado = roster_turno_asignado(
+                    base_empresa, d, oid, id_turno_norm
+                )
+                turno_actual = id_turno_norm if ya_asignado else None
+                motivo = _motivo_bloqueo_cambio_roster(
+                    base_empresa, d, oid, turno_actual, id_turno_norm
+                )
+                if motivo:
+                    resumen["omitidos_bloqueados"] += 1
+                    continue
+                try:
+                    if ya_asignado and id_linea_norm is not None:
+                        ok, error = set_linea_override_roster(
+                            base_empresa, _fmt_fecha_ddmmaaaa(d), oid, id_turno_norm, id_linea_norm,
+                        )
+                        if not ok:
+                            resumen["errores"].append({
+                                "operario": oid, "fecha": _fmt_fecha_ddmmaaaa(d), "msg": error,
+                            })
+                            continue
+                    else:
+                        upsert_roster(
+                            base_empresa, d, oid, id_turno_norm, id_mpr_linea=id_linea_norm
+                        )
+                    resumen["aplicados"] += 1
+                except CambioRosterBloqueado as e:
+                    resumen["errores"].append({
+                        "operario": oid, "fecha": _fmt_fecha_ddmmaaaa(d), "msg": str(e),
+                    })
+                    continue
+                except IntegrityError as e:
+                    logger.error(
+                        "IntegrityError al asignar turno roster masivo en %s: %s",
+                        base_empresa,
+                        e,
+                        exc_info=True,
+                    )
+                    resumen["errores"].append(
+                        {
+                            "operario": oid,
+                            "fecha": _fmt_fecha_ddmmaaaa(d),
+                            "msg": "Error de integridad al asignar el turno.",
+                        }
+                    )
+                    continue
+                except Exception as e:
+                    logger.error(
+                        "Error al asignar turno roster masivo en %s: %s",
+                        base_empresa,
+                        e,
+                        exc_info=True,
+                    )
+                    resumen["errores"].append(
+                        {
+                            "operario": oid,
+                            "fecha": _fmt_fecha_ddmmaaaa(d),
+                            "msg": "Error al asignar turno.",
+                        }
+                    )
+                    continue
+
                 if modo_norm == "reemplazar":
                     for tid in turnos_dia:
                         if tid == id_turno_norm:
@@ -17922,7 +18010,9 @@ def asignar_turno_roster_rango(
                         if motivo_quitar:
                             continue
                         try:
-                            eliminar_roster_turno(base_empresa, d, oid, tid)
+                            eliminar_roster_turno(base_empresa, d, oid, tid, validar=True)
+                        except CambioRosterBloqueado:
+                            resumen["omitidos_bloqueados"] += 1
                         except Exception as e:
                             logger.error(
                                 "Error al quitar turno %s en reemplazo masivo roster %s: %s",
@@ -17939,49 +18029,6 @@ def asignar_turno_roster_rango(
                                 }
                             )
 
-                ya_asignado = roster_turno_asignado(
-                    base_empresa, d, oid, id_turno_norm
-                )
-                turno_actual = id_turno_norm if ya_asignado else None
-                motivo = _motivo_bloqueo_cambio_roster(
-                    base_empresa, d, oid, turno_actual, id_turno_norm
-                )
-                if motivo:
-                    resumen["omitidos_bloqueados"] += 1
-                    continue
-                try:
-                    upsert_roster(
-                        base_empresa, d, oid, id_turno_norm, id_mpr_linea=id_linea_norm
-                    )
-                    resumen["aplicados"] += 1
-                except IntegrityError as e:
-                    logger.error(
-                        "IntegrityError al asignar turno roster masivo en %s: %s",
-                        base_empresa,
-                        e,
-                        exc_info=True,
-                    )
-                    resumen["errores"].append(
-                        {
-                            "operario": oid,
-                            "fecha": _fmt_fecha_ddmmaaaa(d),
-                            "msg": "Error de integridad al asignar el turno.",
-                        }
-                    )
-                except Exception as e:
-                    logger.error(
-                        "Error al asignar turno roster masivo en %s: %s",
-                        base_empresa,
-                        e,
-                        exc_info=True,
-                    )
-                    resumen["errores"].append(
-                        {
-                            "operario": oid,
-                            "fecha": _fmt_fecha_ddmmaaaa(d),
-                            "msg": "Error al asignar turno.",
-                        }
-                    )
     except Exception as e:
         logger.error(
             "Error al procesar asignación masiva de roster en %s: %s",
@@ -18038,6 +18085,7 @@ def eliminar_asignacion_roster(
         return False, error
     try:
         from mpr.repositories.turno_roster import (
+            CambioRosterBloqueado,
             eliminar_roster_turno,
             turnos_del_operario_dia,
         )
@@ -18061,11 +18109,13 @@ def eliminar_asignacion_roster(
         if motivo:
             return False, motivo
         deleted = eliminar_roster_turno(
-            base_empresa, fecha_obj, id_operario, id_turno_norm
+            base_empresa, fecha_obj, id_operario, id_turno_norm, validar=True
         )
         if deleted == 0:
             return False, "No se encontró asignación para eliminar."
         return True, None
+    except CambioRosterBloqueado as e:
+        return False, str(e)
     except Exception as e:
         logger.error("Error al eliminar asignación roster en %s: %s", base_empresa, e, exc_info=True)
         return False, "Error al eliminar asignación."
@@ -18443,6 +18493,11 @@ def _registrar_parte_produccion_planilla(
             "Para corregir cantidades usá «Guardar parte de producción»."
         )
 
+    from mpr.repositories.maquina_linea import linea_vigente_de_maquina
+    from mpr.services_operario import resolver_lineas_operario
+
+    maquinas_linea = {}
+    operarios_lineas = {}
     # Payload parcial: solo celdas presentes en el POST. Cero intencional borra
     # esa celda; celdas ausentes (filtro/roster/cupo) se conservan en el repo.
     lineas_norm: List[Dict[str, Any]] = []
@@ -18459,6 +18514,15 @@ def _registrar_parte_produccion_planilla(
                 f"Artículo {id_art} (máquina {id_maq}): seleccioná el operario "
                 "antes de guardar."
             )
+        if id_maq not in maquinas_linea:
+            maquinas_linea[id_maq] = linea_vigente_de_maquina(base_empresa, id_maq, fecha_produccion)
+        linea = maquinas_linea[id_maq]
+        if cantidad > 0:
+            clave = (id_op, turno_cel)
+            if clave not in operarios_lineas:
+                operarios_lineas[clave] = resolver_lineas_operario(base_empresa, id_op, fecha_produccion, turno_cel)
+            if linea is None or linea not in operarios_lineas[clave]:
+                raise DjValidationError(f"El operario no está asignado a la línea de la máquina {id_maq} en ese turno.")
         op_data = obtener_operario(base_empresa, id_op) if id_op is not None else None
         nombre_snap = str_or_default(
             op_data.get("nombre_empleado") if op_data else None, "-"
@@ -18469,6 +18533,7 @@ def _registrar_parte_produccion_planilla(
             "cantidad": cantidad,
             "operario_nombre": nombre_snap,
             "id_mpr_maquina": id_maq,
+            "id_mpr_linea": linea,
             "maquina_nombre": str_or_default(cel.get("maquina_nombre"), "-"),
             "turno_id": turno_cel,
         })
@@ -18682,29 +18747,62 @@ def aprobar_parte_produccion(
     parte_obj = obtener_parte_por_pk(base, str(id_parte))
     id_sup = to_int_or_none(id_usuario_supervisor) or 0
 
-    with mysql_cursor(base) as cursor:
-        for ln, aprob, gap, motivo in aprobadas:
-            repo_pm.actualizar_linea_aprobacion(
-                cursor, ln["id_mpr_parte_linea"], aprob, gap, motivo
-            )
-
     lineas_pack = [
         ({"id_articulo": ln["id_articulo"]}, aprob)
-        for ln, aprob, _g, _m in aprobadas
-        if aprob and aprob > 0
+        for ln, aprob, _g, _m in aprobadas if aprob and aprob > 0
     ]
-    if not cab["movimiento_fisico_ok"] and deposito and lineas_pack and parte_obj is not None:
-        _registrar_asiento_fisico_opp_parte(
-            base_empresa=base,
-            id_usuario=id_sup,
-            parte=parte_obj,
-            lineas_pack_qty=lineas_pack,
-            deposito_produccion=deposito,
-            ya_componentes=True,
-        )
+    if lineas_pack and (not deposito or parte_obj is None):
+        return False, ["No se puede contabilizar el parte sin depósito de Producción."], None
 
-    with mysql_cursor(base) as cursor:
-        repo_pm.marcar_parte_aprobado(cursor, id_parte, id_sup)
+    # Bloquea la misma cabecera que actualiza el móvil. La aprobación y el
+    # asiento físico se confirman juntos; un reintento no vuelve a sumar stock.
+    with get_connection(base) as conn:
+        conn.autocommit(False)
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "SELECT estado, movimiento_fisico_ok FROM mpr_parte WHERE id_mpr_parte = %s FOR UPDATE",
+                [id_parte],
+            )
+            actual = cursor.fetchone()
+            if not actual:
+                return False, ["Parte no encontrado."], None
+            if actual[0] == "aprobado" or actual[1]:
+                return True, [], cab["id_parte"]
+            if actual[0] != "pendiente":
+                return False, ["El operario debe enviar el parte antes de aprobarlo."], None
+            cursor.execute(
+                """SELECT id_mpr_parte_linea, cantidad_declarada FROM mpr_parte_linea
+                   WHERE id_mpr_parte = %s FOR UPDATE""", [id_parte],
+            )
+            vigentes = {int(row[0]): to_decimal_or_none(row[1]) for row in cursor.fetchall() or []}
+            esperadas = {
+                int(ln["id_mpr_parte_linea"]): to_decimal_or_none(ln["cantidad_declarada"])
+                for ln, _aprob, _gap, _motivo in aprobadas
+            }
+            if vigentes != esperadas:
+                return False, ["El operario modificó el parte. Actualizá la pantalla y volvé a revisar."], None
+            for ln, aprob, gap, motivo in aprobadas:
+                repo_pm.actualizar_linea_aprobacion(
+                    cursor, ln["id_mpr_parte_linea"], aprob, gap, motivo
+                )
+            if lineas_pack:
+                _registrar_asiento_fisico_opp_parte(
+                    base_empresa=base, id_usuario=id_sup, parte=parte_obj,
+                    lineas_pack_qty=lineas_pack, deposito_produccion=deposito,
+                    ya_componentes=True, conexion_transaccion=conn,
+                )
+            repo_pm.marcar_parte_aprobado(cursor, id_parte, id_sup)
+            conn.commit()
+        finally:
+            # También libera los bloqueos en retornos tempranos.
+            try:
+                conn.rollback()
+            finally:
+                try:
+                    cursor.close()
+                finally:
+                    conn.autocommit(True)
 
     return True, [], cab["id_parte"]
 
@@ -18717,6 +18815,8 @@ def agregar_ajuste_parte(
     delta,
     motivo: str,
     id_usuario: int,
+    *,
+    id_mpr_linea: Optional[int] = None,
 ) -> Any:
     """
     Crea ajuste en mpr_parte_ajuste (MySQL). Valida que cantidad_efectiva+delta >= 0.
@@ -18725,9 +18825,8 @@ def agregar_ajuste_parte(
     from django.core.exceptions import ValidationError
     from mpr.repositories.parte import (
         crear_ajuste,
-        obtener_linea_parte,
+        cantidades_ajuste_por_linea,
         obtener_parte_por_pk,
-        sum_ajustes_linea,
     )
 
     parte = obtener_parte_por_pk(base_empresa, parte_id)
@@ -18751,17 +18850,19 @@ def agregar_ajuste_parte(
     if id_mpr_parte is None:
         raise ValidationError(f"Parte {parte_id} inválida (sin id_mpr_parte).")
 
-    linea = obtener_linea_parte(
-        base_empresa, id_mpr_parte, id_articulo, id_operario
-    )
-    if not linea:
-        raise ValidationError(
-            f"No existe línea para artículo {id_articulo}, operario {id_operario} en este parte."
-        )
-    ajustes_previos = sum_ajustes_linea(
-        base_empresa, id_mpr_parte, id_articulo, id_operario
-    )
-    cantidad_efectiva = linea.cantidad + ajustes_previos
+    try:
+        cantidades = cantidades_ajuste_por_linea(base_empresa, id_mpr_parte, id_articulo, id_operario)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    if not cantidades:
+        raise ValidationError(f"No hay producción para el artículo {id_articulo} y el operario {id_operario}.")
+    if id_mpr_linea is None:
+        if len(cantidades) > 1:
+            raise ValidationError("Elegí la línea de producción que corresponde a este ajuste.")
+        id_mpr_linea = next(iter(cantidades))
+    if id_mpr_linea not in cantidades:
+        raise ValidationError("La línea elegida no figura en el parte para ese artículo y operario.")
+    cantidad_efectiva = cantidades[id_mpr_linea]
     if cantidad_efectiva + delta_dec < 0:
         raise ValidationError(
             f"El ajuste dejaría la cantidad efectiva en negativo "
@@ -18775,6 +18876,7 @@ def agregar_ajuste_parte(
         delta_dec,
         motivo,
         to_int_or_none(id_usuario) or 0,
+        id_mpr_linea=id_mpr_linea,
     )
 
     # Registrar delta físico en depósito Producción (Etapa 5).
@@ -19145,6 +19247,8 @@ def _registrar_asiento_fisico_opp_parte(
     lineas_pack_qty: List[Tuple[Dict[str, Any], Any]],
     deposito_produccion: int,
     ya_componentes: bool = False,
+    *,
+    conexion_transaccion=None,
 ) -> None:
     """Registra el asiento físico de una parte de producción en el depósito Producción.
 
@@ -19161,6 +19265,7 @@ def _registrar_asiento_fisico_opp_parte(
 
     Raises: MprSchemaError si faltan tablas; ValidationError si componentes vacíos.
     """
+    from contextlib import nullcontext
     from django.core.exceptions import ValidationError as DjValidationError
 
     if not lineas_pack_qty:
@@ -19198,7 +19303,7 @@ def _registrar_asiento_fisico_opp_parte(
         tid = to_int_or_none(
             getattr(parte, "turno_id", None) or getattr(parte, "id_mpr_turno", None)
         )
-        if fp is not None and tid is not None:
+        if conexion_transaccion is None and fp is not None and tid is not None:
             incluir_hora = contar_partes_fecha_turno(base_empresa, fp, tid) > 1
     except Exception:
         incluir_hora = False
@@ -19208,8 +19313,10 @@ def _registrar_asiento_fisico_opp_parte(
         incluir_hora=incluir_hora,
     )
 
-    with get_connection(base_empresa) as conn:
-        conn.autocommit(False)
+    conexion = (get_connection(base_empresa) if conexion_transaccion is None else nullcontext(conexion_transaccion))
+    with conexion as conn:
+        if conexion_transaccion is None:
+            conn.autocommit(False)
         cursor = conn.cursor()
         try:
             tbl_codmov = _nombre_tabla(cursor, "codmov")
@@ -19358,7 +19465,8 @@ def _registrar_asiento_fisico_opp_parte(
                     base_empresa, hist_err,
                 )
 
-            conn.commit()
+            if conexion_transaccion is None:
+                conn.commit()
         except MprSchemaError:
             try:
                 conn.rollback()
@@ -19371,6 +19479,8 @@ def _registrar_asiento_fisico_opp_parte(
             except Exception:
                 pass
             raise MprSchemaError(f"Error en asiento físico OPP-parte: {e}") from e
+        finally:
+            cursor.close()
 
 
 def _registrar_delta_stock_ajuste(
@@ -19556,8 +19666,8 @@ def _transferir_etapa_en_cursor(
     cantidad_dec = to_decimal_or_none(cantidad)
     if cantidad_dec is None or cantidad_dec <= 0:
         return False, None, None, "La cantidad debe ser mayor a cero."
-    deposito_origen_id = _get_deposito_por_tipo_mpr(base_empresa, tipo_origen)
-    deposito_destino_id = _get_deposito_por_tipo_mpr(base_empresa, tipo_destino)
+    deposito_origen_id = _get_deposito_por_tipo_mpr(base_empresa, tipo_origen, cursor=cursor)
+    deposito_destino_id = _get_deposito_por_tipo_mpr(base_empresa, tipo_destino, cursor=cursor)
     if not deposito_origen_id:
         return False, None, None, f"No se encontró el depósito de origen '{tipo_origen}' en la base de datos."
     if not deposito_destino_id:

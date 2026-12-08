@@ -404,7 +404,7 @@ def _lineas_borrador_desde_payload_cc(
                 "cant_scrap": Decimal("0"),
             })
         for linea in (datos or {}).get("lineas") or []:
-            if len(linea) != 4:
+            if len(linea) not in (4, 5):
                 continue
             oid = to_int_or_none(linea[0])
             tid = to_int_or_none(linea[1])
@@ -416,6 +416,7 @@ def _lineas_borrador_desde_payload_cc(
                 "id_articulo": aid,
                 "id_operario": oid,
                 "id_mpr_turno": tid,
+                "id_mpr_linea": to_int_or_none(linea[4]) if len(linea) == 5 else None,
                 "cant_semi": Decimal("0"),
                 "cant_2da": cant if destino == "2da" else Decimal("0"),
                 "cant_scrap": cant if destino == "scrap" else Decimal("0"),
@@ -6480,7 +6481,11 @@ class ParteMovilOperarioView(MprLoginRequiredMixin, MprPermisoMixin, TemplateVie
         )
         accion = (request.POST.get("accion") or "enviar").strip()
         estado = "borrador" if accion == "borrador" else "pendiente"
-        celdas = self._parsear_celdas(request.POST)
+        try:
+            celdas = self._parsear_celdas(request.POST)
+        except ValueError:
+            request.session["parte_movil_error"] = "Cantidades inválidas: usá números enteros."
+            return redirect("mpr:parte_movil_operario")
         id_turno = self._parse_id_turno(request.POST.get("id_turno"))
         ok, error, _id = registrar_parte_movil(
             base_empresa,
@@ -6525,10 +6530,7 @@ class ParteMovilOperarioView(MprLoginRequiredMixin, MprPermisoMixin, TemplateVie
                 (maq, art),
                 {"id_maquina": int(maq), "id_articulo": int(art), "docenas": 0, "pares": 0},
             )
-            try:
-                num = int(val or 0)
-            except (TypeError, ValueError):
-                num = 0
+            num = int(val or 0)
             cel["docenas" if tipo == "doc" else "pares"] = num
         out = []
         for (maq, _art), cel in celdas.items():
@@ -6901,9 +6903,8 @@ class AsignarTurnoRosterMasivoView(MprLoginRequiredMixin, MprEscritorioVerMixin,
 
 class SetLineaOverrideRosterView(MprLoginRequiredMixin, MprEscritorioVerMixin, View):
     """
-    POST: fija o limpia el override de línea de un turno del roster.
-    Params POST: fecha (dd/MM/yyyy), id_operario, id_turno, id_linea (vacío = habitual/NULL),
-    semana (YYYY-MM-DD para redirect), filtro.
+    POST: guarda la línea principal y los apoyos de un turno del roster.
+    id_linea vacío usa la habitual. Sin editar_apoyos se conservan los apoyos.
     """
 
     def post(self, request, *args, **kwargs):
@@ -6931,14 +6932,17 @@ class SetLineaOverrideRosterView(MprLoginRequiredMixin, MprEscritorioVerMixin, V
             except (ValueError, TypeError):
                 messages.error(request, "Línea de override inválida.")
                 return _redirect_planificacion_turnos(request)
+        apoyos = (
+            request.POST.getlist("ids_linea_apoyo")
+            if request.POST.get("editar_apoyos") == "1" or "ids_linea_apoyo" in request.POST
+            else None
+        )
         ok, error = set_linea_override_roster(
-            base_empresa, fecha_str, id_operario, id_turno, id_linea=id_linea
+            base_empresa, fecha_str, id_operario, id_turno,
+            id_linea=id_linea, ids_linea_apoyo=apoyos,
         )
         if ok:
-            if id_linea is None:
-                messages.success(request, "Línea restaurada a la habitual.")
-            else:
-                messages.success(request, "Línea de override actualizada.")
+            messages.success(request, "Líneas del turno actualizadas.")
         else:
             messages.error(request, error or "Error al actualizar la línea.")
         return _redirect_planificacion_turnos(request)
@@ -7238,6 +7242,8 @@ class AjusteParteView(MprLoginRequiredMixin, MprEscritorioVerMixin, View):
         try:
             id_articulo = int(request.POST.get("id_articulo", ""))
             id_operario = int(request.POST.get("id_operario", ""))
+            linea_raw = (request.POST.get("id_mpr_linea") or "").strip()
+            id_mpr_linea = int(linea_raw) if linea_raw else None
             delta = Decimal(str(request.POST.get("delta", "")).replace(",", "."))
             motivo = (request.POST.get("motivo") or "").strip()
         except (ValueError, TypeError, InvalidOperation):
@@ -7248,7 +7254,8 @@ class AjusteParteView(MprLoginRequiredMixin, MprEscritorioVerMixin, View):
 
         try:
             agregar_ajuste_parte(
-                base_empresa, parte_id, id_articulo, id_operario, delta, motivo, id_usuario
+                base_empresa, parte_id, id_articulo, id_operario, delta, motivo, id_usuario,
+                id_mpr_linea=id_mpr_linea,
             )
             messages.success(request, "Ajuste registrado exitosamente.")
         except ValidationError as ve:
@@ -7642,6 +7649,7 @@ class ClasificacionProduccionView(MprLoginRequiredMixin, MprEscritorioVerMixin, 
             "titulo_pantalla": "Control de calidad",
             "tipo_origen": TIPO_MPR_PRODUCCION,
             "url_registrar": reverse("mpr:clasificacion_produccion_registrar"),
+            "cc_solicitud": str(__import__("uuid").uuid4()),
             "fecha_hoy": _date.today().strftime("%d/%m/%Y"),
             "fecha_str": fecha_str,
             "turno_id": "",
@@ -7727,7 +7735,7 @@ class RegistrarClasificacionProduccionView(MprLoginRequiredMixin, MprEscritorioV
             or any(
                 (to_decimal_or_none(ln[3]) or Decimal("0")) > 0
                 for ln in (datos.get("lineas") or [])
-                if len(ln) == 4
+                if len(ln) in (4, 5)
             )
             for datos in payload.values()
         )
@@ -7752,7 +7760,8 @@ class RegistrarClasificacionProduccionView(MprLoginRequiredMixin, MprEscritorioV
             return _redirect_clasificacion_produccion(request, fecha_str=fecha_str)
 
         resultado = confirmar_cc_consolidado(
-            base_empresa, id_usuario, fecha_obj, payload
+            base_empresa, id_usuario, fecha_obj, payload,
+            id_solicitud_cc=request.POST.get("cc_solicitud"),
         )
         ok_ids = resultado.get("ok") or []
         errs = resultado.get("errores") or []

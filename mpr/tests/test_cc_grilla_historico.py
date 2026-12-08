@@ -26,9 +26,9 @@ class ConstruirBloquesCcHistoricoTest(SimpleTestCase):
     def _parches(self):
         return (
             patch(
-                "mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno",
+                "mpr.services_cc_consolidado.acumular_celdas_cc_por_linea",
                 return_value={
-                    (0, 10, 5, 1): {
+                    (10, 5, 1, None): {
                         "cantidad": Decimal("100"),
                         "operario_nombre": "García",
                         "turno_nombre": "Tarde",
@@ -49,17 +49,13 @@ class ConstruirBloquesCcHistoricoTest(SimpleTestCase):
             patch(
                 "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
                 return_value={
-                    (10, 5, 1): {
+                    (10, 5, 1, None): {
                         "semi": Decimal("96"),
                         "segunda": Decimal("12"),
                         "scrap": Decimal("0"),
                         "operario_nombre": "García",
                     }
                 },
-            ),
-            patch(
-                "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
-                return_value={(10, 5, 1): Decimal("12")},
             ),
             patch(
                 "mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado",
@@ -119,7 +115,7 @@ class ConstruirBloquesCcHistoricoTest(SimpleTestCase):
     def test_descarta_borrador_legacy_sin_aviso(self):
         parches = [
             patch(
-                "mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno",
+                "mpr.services_cc_consolidado.acumular_celdas_cc_por_linea",
                 return_value={},
             ),
             patch(
@@ -132,10 +128,6 @@ class ConstruirBloquesCcHistoricoTest(SimpleTestCase):
             ),
             patch(
                 "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
-                return_value={},
-            ),
-            patch(
-                "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
                 return_value={},
             ),
             patch(
@@ -174,4 +166,4 @@ class ConstruirBloquesCcHistoricoTest(SimpleTestCase):
 
         self.assertFalse(resultado["borrador_incompatible"])
         self.assertEqual(resultado["aviso_borrador"], "")
-        started[8].assert_called_once_with(EMPRESA, FECHA)
+        started[7].assert_called_once_with(EMPRESA, FECHA)

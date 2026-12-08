@@ -6,7 +6,7 @@
 {% block content %}
 <style>[x-cloak]{display:none!important}</style>
 <section class="-mt-4 flex h-[calc(100dvh-6.5rem)] max-h-[calc(100dvh-6.5rem)] min-h-0 w-full flex-col overflow-hidden bg-slate-50 py-2 transition-colors duration-300 dark:bg-slate-900 sm:py-2.5 md:-mt-8 md:h-[calc(100dvh-9rem)] md:max-h-[calc(100dvh-9rem)]"
-         x-data="parteMovil()" x-init="recalc(); filtrar()">
+         x-data="parteMovil('{{ id_linea }}')" x-init="recalc(); filtrar()">
     <div class="mpr-contenedor-pagina mx-auto flex h-full min-h-0 w-full min-w-0 max-w-none flex-col px-3 pb-36 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12">
 
         <div class="flex-shrink-0">
@@ -119,7 +119,17 @@
                 </div>
             </div>
 
-            <form method="post" x-ref="form">
+            {% if lineas_asignadas|length > 1 %}
+    <label class="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+        Línea de producción
+        <select x-model="lineaSel" @change="filtrar()" class="rounded-lg border-slate-300 text-sm">
+            {% for linea in lineas_asignadas %}
+            <option value="{{ linea.id }}">{{ linea.nombre }}{% if forloop.first %} · Principal{% else %} · Apoyo{% endif %}</option>
+            {% endfor %}
+        </select>
+    </label>
+    {% endif %}
+    <form method="post" x-ref="form">
                 {% csrf_token %}
                 <input type="hidden" name="accion" x-ref="accion" value="enviar">
                 {% if id_turno %}<input type="hidden" name="id_turno" value="{{ id_turno }}">{% endif %}
@@ -127,7 +137,7 @@
                     {% for maq in maquinas %}
                     <input type="hidden" name="maqnombre_{{ maq.id_maquina }}" value="{{ maq.nombre }}">
                     <div class="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800"
-                         data-maquina
+                         data-maquina data-linea="{{ maq.id_linea }}"
                          data-codigo="{{ maq.codigo|lower }}"
                          data-nombre="{{ maq.nombre|default:maq.codigo|lower }}"
                          data-vacia="{% if maq.sin_articulos %}1{% else %}0{% endif %}">
@@ -218,8 +228,9 @@
 </section>
 
 <script>
-function parteMovil() {
+function parteMovil(lineaInicial) {
     return {
+        lineaSel: lineaInicial,
         totalDocenas: 0,
         maquinasCargadas: 0,
         confirmar: false,
@@ -244,7 +255,7 @@ function parteMovil() {
                     if (q && !maqMatch && hay.includes(q)) artMatch = true;
                 });
 
-                let visible = maqMatch || artMatch;
+                let visible = (!this.lineaSel || card.dataset.linea === this.lineaSel) && (maqMatch || artMatch);
                 if (ocultar && vacia) visible = false;
                 card.style.display = visible ? '' : 'none';
                 if (visible) visibles++;
@@ -273,6 +284,21 @@ function parteMovil() {
         guardar(accion) {
             this.$refs.accion.value = accion;
             this.confirmar = false;
+            const form = this.$refs.form;
+            if (!form.reportValidity()) return;
+            // Una celda editada envía docenas y pares juntos. Las demás no se pisan.
+            const celdas = new Map();
+            form.querySelectorAll('input[type=number]').forEach(el => {
+                const m = el.name.match(/^(?:doc|par)_(\d+_\d+)$/);
+                if (!m) return;
+                if (!celdas.has(m[1])) celdas.set(m[1], []);
+                celdas.get(m[1]).push(el);
+            });
+            for (const inputs of celdas.values()) {
+                if (!inputs.some(el => Number(el.value || 0) !== Number(el.defaultValue || 0))) {
+                    inputs.forEach(el => { el.disabled = true; });
+                }
+            }
             this.$refs.form.submit();
         }
     };

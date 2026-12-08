@@ -470,7 +470,7 @@ def _operarios_roster_celda_por_linea(
         filas = listar_roster_rango(base_empresa, fecha, fecha)
         if not filas:
             return vacio
-        from mpr.services_operario import resolver_linea_operario
+        from mpr.services_operario import resolver_lineas_operario
 
         turnos_por_id = {
             t["id"]: t for t in listar_turnos(base_empresa, solo_activos=False)
@@ -492,26 +492,25 @@ def _operarios_roster_celda_por_linea(
             if id_operario is None:
                 continue
             id_turno = _to_int(fila.get("id_mpr_turno"))
-            id_linea = resolver_linea_operario(
+            asignadas = resolver_lineas_operario(
                 base_empresa, id_operario, fecha, id_turno
             )
-            if id_linea not in lineas_set:
-                continue
             id_turno = _to_int(fila.get("id_mpr_turno"))
             turno = turnos_por_id.get(id_turno) or {}
             franja = _franja_horaria_turno(
                 str(fila.get("nombre_turno") or turno.get("nombre") or ""),
                 turno.get("hora_inicio"),
             )
-            if not franja or id_operario in vistos[id_linea][franja]:
-                continue
             nombre = nombres_por_id.get(id_operario) or ""
-            if not nombre:
+            if not franja or not nombre:
                 continue
-            vistos[id_linea][franja].add(id_operario)
-            resultado[id_linea][franja].append(
-                {"id_operario": id_operario, "nombre": nombre.upper()}
-            )
+            for id_linea in asignadas:
+                if id_linea not in lineas_set or id_operario in vistos[id_linea][franja]:
+                    continue
+                vistos[id_linea][franja].add(id_operario)
+                resultado[id_linea][franja].append(
+                    {"id_operario": id_operario, "nombre": nombre.upper()}
+                )
         return resultado
     except Exception as e:
         logger.warning(
