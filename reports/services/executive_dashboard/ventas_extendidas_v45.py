@@ -6,31 +6,12 @@ from tempfile import SpooledTemporaryFile
 
 from .base import DashboardFilters, build_paginated_response, round_money
 from .comercial_v45 import _period, _stock_scope
+from .cantidad_fisica import cantidad_habilitada, expresion_cantidad, validar_modo
 from .resumen_v45 import _table_exists
 
 
 def _cantidad_habilitada(cursor) -> bool:
-    if any(not _table_exists(cursor, table) for table in
-           ("configuracion", "unidmed", "articulo", "stock")):
-        return False
-    cursor.execute(
-        "SELECT COUNT(*) FROM information_schema.columns "
-        "WHERE table_schema=DATABASE() AND "
-        "((table_name='stock' AND column_name='unidad_art_peso') OR "
-        "(table_name='articulo' AND column_name IN "
-        "('cantidad_promedio_bulto','id_unimed')) OR "
-        "(table_name='unidmed' AND column_name IN "
-        "('id_unimed','descrip_corta','nombre_unimed')) OR "
-        "(table_name='configuracion' AND column_name='usa_multiplica_bulto_promedio'))"
-    )
-    if int((cursor.fetchone() or (0,))[0] or 0) != 7:
-        return False
-    cursor.execute(
-        "SELECT COALESCE(MAX(CASE WHEN "
-        "UPPER(TRIM(COALESCE(usa_multiplica_bulto_promedio,'No')))='SI' "
-        "THEN 1 ELSE 0 END),0) FROM configuracion"
-    )
-    return int((cursor.fetchone() or (0,))[0] or 0) > 0
+    return cantidad_habilitada(cursor)
 
 
 def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "fecha_desc",
@@ -41,11 +22,8 @@ def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "f
     if missing:
         return {"disponible": False, "motivo": "tablas_faltantes",
                 "tablas_faltantes": missing, "filas": []}
-    if cantidad_modo not in {"unidad", "peso"}:
-        raise ValueError("Modo de cantidad inválido")
     selector_habilitado = _cantidad_habilitada(cursor)
-    if cantidad_modo == "peso" and not selector_habilitado:
-        raise ValueError("La vista Unidad/Peso no está habilitada para esta empresa")
+    validar_modo(cantidad_modo, selector_habilitado)
 
     scope, scope_params = _stock_scope(filters)
     sign = "CASE WHEN s.TipoComp='Devol - Cliente' THEN -1 ELSE 1 END"
@@ -61,19 +39,7 @@ def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "f
         "NULLIF(TRIM(cc.tpv_nombre_ocasional),''),'Sin cliente')"
     )
     seller = "COALESCE(NULLIF(s.CodViajante,0),NULLIF(cc.CodViajante,0),c.CodViajante)"
-    if selector_habilitado:
-        unit = ("UPPER(COALESCE(NULLIF(TRIM(um.descrip_corta),''),"
-                "NULLIF(TRIM(um.nombre_unimed),''),'Unidad'))")
-        weighted = f"({unit} LIKE 'KG%%' OR {unit} LIKE '%%KILO%%' OR {unit} LIKE '%%PESO%%')"
-        quantity = (
-            f"CASE WHEN {weighted} THEN ABS(COALESCE(s.Cantidad,0)) "
-            "ELSE ABS(COALESCE(s.Cantidad,0))*GREATEST(COALESCE(a.cantidad_promedio_bulto,0),0) END"
-            if cantidad_modo == "peso" else
-            f"CASE WHEN {weighted} THEN ABS(COALESCE(s.unidad_art_peso,0)) "
-            "ELSE ABS(COALESCE(s.Cantidad,0)) END"
-        )
-    else:
-        quantity = "ABS(COALESCE(s.Cantidad,0))"
+    quantity = expresion_cantidad(cantidad_modo, selector_habilitado)
     where = (
         "s.CodigoMovimiento<>0 AND s.Fecha >= %s AND s.Fecha < %s "
         "AND UPPER(COALESCE(s.Anulado,'No'))<>'SI' "
@@ -104,10 +70,11 @@ def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "f
         f"LEFT JOIN viajantes v ON v.CodViajante={seller} WHERE {where}"
     )
     if include_totals:
-        cursor.execute(f"SELECT COUNT(*),COALESCE(SUM({profit}),0) {source}", params)
-        total_count, total_profit = cursor.fetchone() or (0, 0)
+        cursor.execute(f"SELECT COUNT(*),COALESCE(SUM({profit}),0),"
+                       f"COALESCE(SUM(({sign})*({quantity})),0) {source}", params)
+        total_count, total_profit, total_quantity = cursor.fetchone() or (0, 0, 0)
     else:
-        total_count, total_profit = 0, 0
+        total_count, total_profit, total_quantity = 0, 0, 0
     ordering = {
         "fecha_desc": "s.Fecha DESC,s.id_stock DESC",
         "fecha_asc": "s.Fecha ASC,s.id_stock ASC",
@@ -146,6 +113,7 @@ def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "f
     result["orden"] = order
     result["cantidad_modo"] = cantidad_modo
     result["cantidad_selector_disponible"] = selector_habilitado
+    result["total_cantidad"] = round_money(total_quantity)
     return result
 
 

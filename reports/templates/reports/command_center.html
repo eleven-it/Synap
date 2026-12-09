@@ -15,6 +15,18 @@
     50% { transform: translateX(200%); width: 55%; }
   }
   .cc-shell { overflow-x: clip; }
+  .cc-ranking-table th, .cc-ranking-table td { overflow: hidden; text-overflow: ellipsis; }
+  .cc-ranking-table th { text-align: right; white-space: normal; line-height: 1.2; }
+  .cc-ranking-table td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cc-ranking-table.is-ranking th:first-child { width: 3rem; }
+  .cc-ranking-table.is-ranking th:nth-child(2) { width: 29%; }
+  .cc-ranking-table.is-ranking th:nth-child(2), .cc-ranking-table.is-ranking td:nth-child(2),
+  .cc-ranking-table.is-compare th:first-child, .cc-ranking-table.is-compare td:first-child { text-align: left; }
+  .cc-ranking-table.is-compare th:first-child { width: 22%; }
+  .cc-ranking-table.is-compare.has-physical th:first-child { width: 17%; }
+  .cc-ranking-table.is-compare td:first-child { white-space: normal; overflow-wrap: anywhere; }
+  @media (max-width: 1199px) { .cc-ranking-table.is-compare.has-physical { min-width: 1100px; } }
+  @media (max-width: 800px) { .cc-ranking-table.is-compare:not(.has-physical) { min-width: 760px; } }
   .cc-hero {
     position: relative;
     overflow: visible !important;

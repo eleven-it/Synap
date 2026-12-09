@@ -39,6 +39,11 @@ class SalesCursor:
 
 
 class MarcaConciliacionTest(TestCase):
+    def setUp(self):
+        self._cantidad_patch = patch("reports.services.executive_dashboard.ventas_marca_conciliacion.cantidad_habilitada", return_value=False)
+        self._cantidad_patch.start()
+        self.addCleanup(self._cantidad_patch.stop)
+
     def filters(self):
         return DashboardFilters(
             base_empresa="administranet", fecha_referencia=date(2026, 10, 31),

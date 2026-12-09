@@ -19,7 +19,7 @@ class Cursor:
         self.calls.append((sql, params))
 
     def fetchone(self):
-        return (10, 120)
+        return (10, 120, 24)
 
     def fetchall(self):
         return [(1, "2026-12-08", "Artículo", "Rubro", "Cliente", "RI", -2,
@@ -40,6 +40,7 @@ class VentasExtendidasTest(TestCase):
         result = list_ventas_extendidas(cursor, filters, order="importe_desc")
         self.assertEqual(result["total_registros"], 10)
         self.assertEqual(result["total_monto"], 120)
+        self.assertEqual(result["total_cantidad"], 24)
         self.assertEqual(result["filas"][0]["cantidad"], -2)
         count_sql, count_params = cursor.calls[0]
         page_sql, page_params = cursor.calls[1]

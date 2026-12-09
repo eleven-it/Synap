@@ -14,7 +14,7 @@ class Cursor:
         self.calls.append((sql, params))
 
     def fetchone(self):
-        return (2, 455262208.26, 391460106.34)
+        return (2, 455262208.26, 391460106.34, 6)
 
     def fetchall(self):
         return [(1, "PUM", 5, 100, 80, 20), (2, "Sin marca", 1, 20, 20, 0)]
@@ -26,7 +26,8 @@ class RentabilidadAgrupadaTest(TestCase):
            return_value={"ventas_netas": 454819690.74})
     @patch("reports.services.executive_dashboard.rentabilidad_agrupada.conciliar_ventas",
            return_value={"venta_articulos": 455262208.26})
-    def test_agrupacion_y_total_conciliado(self, conciliacion, _sales, _table):
+    @patch("reports.services.executive_dashboard.rentabilidad_agrupada.cantidad_habilitada", return_value=False)
+    def test_agrupacion_y_total_conciliado(self, _cantidad, conciliacion, _sales, _table):
         cursor = Cursor()
         filters = DashboardFilters(
             base_empresa="administranet", fecha_referencia=date(2026, 12, 8),
@@ -38,6 +39,7 @@ class RentabilidadAgrupadaTest(TestCase):
         self.assertAlmostEqual(result["subtotal_renglones"], 63802101.92)
         self.assertAlmostEqual(result["total_monto"], 63359584.40)
         self.assertEqual(result["filas"][1]["rentabilidad"], 0)
+        self.assertEqual(result["total_cantidad"], 6)
         self.assertIn("GROUP BY a.CodigoMarca", cursor.calls[0][0])
         self.assertIn("origin.id_pv IN (%s)", cursor.calls[0][0])
         self.assertNotIn("LIMIT %s", cursor.calls[0][0])

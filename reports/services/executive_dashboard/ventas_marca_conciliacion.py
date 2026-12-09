@@ -6,6 +6,7 @@ from decimal import Decimal
 from .base import DashboardFilters, comparison_filters, round_money
 from .comercial_v45 import _period, _scope, _stock_scope
 from .conciliacion_ventas import conciliar_ventas
+from .cantidad_fisica import cantidad_habilitada, expresion_cantidad, validar_modo
 from .resumen_v45 import _CREDIT_TYPES, _DEBIT_TYPES, _sales_amount, _table_exists
 
 PRODUCT_GROUPS = {
@@ -23,7 +24,8 @@ def _money(value) -> Decimal:
 
 
 def _period_rows(cursor, filters: DashboardFilters, gross: bool,
-                 dimension: str = "marca") -> dict:
+                 dimension: str = "marca", cantidad_modo: str = "unidad",
+                 selector_habilitado: bool = False) -> dict:
     period = _period(filters)
     stock_scope, stock_scope_params = _stock_scope(filters)
     group_id, group_name, group_join, _ = PRODUCT_GROUPS[dimension]
@@ -32,12 +34,14 @@ def _period_rows(cursor, filters: DashboardFilters, gross: bool,
         "COALESCE(st.ImpIB,0)+COALESCE(st.impuesto_interno_subtotal,0)"
         if gross else "COALESCE(st.PrecioNetoxR,0)"
     )
+    quantity = expresion_cantidad(cantidad_modo, selector_habilitado, stock="st")
+    unit_join = "LEFT JOIN unidmed um ON um.id_unimed=a.id_unimed " if selector_habilitado else ""
     cursor.execute(
         f"SELECT COALESCE({group_id},0),COALESCE(MAX({group_name}),''),"
         f"COALESCE(SUM(CASE WHEN st.TipoComp='Devol - Cliente' THEN -({line}) "
-        f"ELSE ({line}) END),0),COALESCE(SUM(ABS(COALESCE(st.Cantidad,0))),0) "
-        "FROM stock st LEFT JOIN articulo a ON a.IDArt=st.IDArt "
-        + group_join +
+        f"ELSE ({line}) END),0),COALESCE(SUM({quantity}),0) "
+        "FROM stock st LEFT JOIN articulo a ON a.IDArt=st.IDArt " + unit_join +
+        group_join +
         "WHERE st.Fecha >= %s AND st.Fecha < %s AND st.CodigoMovimiento<>0 "
         "AND st.Anulado='No' AND COALESCE(st.visualiza_ensamble,'No')<>'Si' "
         "AND st.TipoComp IN ('Venta','Venta TPV','Devol - Cliente','ND Anul NC')"
@@ -98,7 +102,8 @@ def _period_rows(cursor, filters: DashboardFilters, gross: bool,
 
 
 def list_ventas_marca_conciliada(cursor, filters: DashboardFilters, *, gross=False,
-                                  compare=False, dimension="marca") -> dict:
+                                  compare=False, dimension="marca",
+                                  cantidad_modo="unidad") -> dict:
     if dimension not in PRODUCT_GROUPS:
         raise ValueError("Agrupación de productos inválida")
     required = ("stock", "cuentacliente", "articulo") + PRODUCT_GROUPS[dimension][3]
@@ -106,9 +111,11 @@ def list_ventas_marca_conciliada(cursor, filters: DashboardFilters, *, gross=Fal
     if missing:
         return {"disponible": False, "motivo": "tablas_faltantes",
                 "tablas_faltantes": missing, "filas": []}
-    current = _period_rows(cursor, filters, gross, dimension)
+    selector_habilitado = cantidad_habilitada(cursor)
+    validar_modo(cantidad_modo, selector_habilitado)
+    current = _period_rows(cursor, filters, gross, dimension, cantidad_modo, selector_habilitado)
     prior_filters = comparison_filters(filters) if compare else None
-    previous = _period_rows(cursor, prior_filters, gross, dimension) if prior_filters else None
+    previous = _period_rows(cursor, prior_filters, gross, dimension, cantidad_modo, selector_habilitado) if prior_filters else None
 
     def key(row):
         return (row["tipo_fila"], row.get("id_grupo", row.get("id_marca", row["etiqueta"])))
@@ -140,5 +147,7 @@ def list_ventas_marca_conciliada(cursor, filters: DashboardFilters, *, gross=Fal
                          "fin": prior_filters.fecha_fin_str} if prior_filters else None),
         "conciliacion": {name: value for name, value in current.items() if name != "filas"},
         "nota": "Grupos de artículos. El pie concilia documentos sin artículos y descuentos con Ventas netas.",
+        "cantidad_modo": cantidad_modo,
+        "cantidad_selector_disponible": selector_habilitado,
         "truncado": False,
     }

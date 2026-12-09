@@ -1,6 +1,7 @@
 """Regresión del doble descuento de NC con artículos en rentabilidad V45."""
 from datetime import date
 from unittest import TestCase
+from unittest.mock import patch
 
 from reports.services.executive_dashboard.base import DashboardFilters
 from reports.services.executive_dashboard.comercial_v45 import _profit, list_comercial_v45_detail
@@ -27,7 +28,7 @@ class DetailCursorPicking(CursorPicking):
 
     def fetchone(self):
         if len(self.queries) == 1:
-            return (500, 63802101.92, 455262208.26, 391460106.34)
+            return (500, 63802101.92, 455262208.26, 391460106.34, 1250)
         if len(self.queries) == 3:
             return (454819690.74, 400, 366343.69, 0)
         if len(self.queries) == 4:
@@ -70,9 +71,11 @@ class ConciliacionTableroTest(TestCase):
             base_empresa="administranet", fecha_referencia=date(2026, 12, 8),
             fecha_inicio=date(2026, 12, 1), fecha_fin=date(2026, 12, 8),
         )
-        result = list_comercial_v45_detail(
-            cursor, filters, kpi="rentabilidad", allow_cost=True,
-        )
+        with patch("reports.services.executive_dashboard.cantidad_fisica.cantidad_habilitada", return_value=False):
+            result = list_comercial_v45_detail(
+                cursor, filters, kpi="rentabilidad", allow_cost=True,
+            )
         self.assertEqual(result["subtotal_renglones"], 63802101.92)
         self.assertEqual(result["total_monto"], 63359584.4)
+        self.assertEqual(result["total_cantidad"], 1250)
         self.assertEqual(result["conciliacion"]["descuentos_ajustes_pie"], -76173.83)

@@ -93,7 +93,7 @@
     ) {
       return fmtMoney.format(Number(value));
     }
-    if (typeof value === "number" && (key.includes("qty") || key.includes("stock") || key === "disponible" || key === "oc_pendiente" || key === "cantidad")) {
+    if (typeof value === "number" && (key.includes("qty") || key.includes("stock") || key === "disponible" || key === "oc_pendiente" || key === "cantidad" || key === "cantidad_fisica" || key === "comprobantes")) {
       return fmtNum.format(Number(value));
     }
     if (key === "descuento_pct" && typeof value === "number") return `${fmtNum.format(Number(value))} %`;
@@ -162,6 +162,7 @@
     const total = data.total_registros ?? 0;
     let sumTxt = `${total} registro(s)`;
     if (data.total_monto != null) sumTxt += ` · Total ${totalFormatter(data.total_monto)}`;
+    if (data.total_cantidad != null) sumTxt += ` · ${data.cantidad_modo === "peso" ? "Kg" : "Unidades"} ${fmtNum.format(Number(data.total_cantidad))}`;
     const summaryEl = el("cc-detail-summary");
     if (summaryEl) summaryEl.textContent = sumTxt;
 
@@ -201,11 +202,12 @@
         .map((row) => {
           const cells = columns
             .map((c) => {
-              const wrapText = c.key === "nombre_cliente" || c.key === "articulo";
+              const wrapText = ["nombre_cliente", "articulo", "cliente", "vendedor", "proveedor", "etiqueta"].includes(c.key);
               const cls = wrapText
-                ? "max-w-[12rem] break-words px-2 py-1.5 text-sm sm:max-w-[16rem]"
-                : "whitespace-nowrap px-2 py-1.5 text-sm tabular-nums";
-              return `<td class="${cls}">${formatTabularCell(c.key, row[c.key])}</td>`;
+                ? "max-w-[11rem] truncate px-2 py-1.5 text-sm sm:max-w-[15rem]"
+                : "whitespace-nowrap px-2 py-1.5 text-right text-sm tabular-nums";
+              const title = wrapText ? ` title="${escHtml(row[c.key] ?? "")}"` : "";
+              return `<td class="${cls}"${title}>${formatTabularCell(c.key, row[c.key])}</td>`;
             })
             .join("");
           return `<tr class="border-b border-slate-100 dark:border-slate-800">${cells}</tr>`;
@@ -363,6 +365,8 @@
     const total = data.total_registros ?? 0;
     let sumTxt = `${total} registro(s)`;
     if (data.total_monto != null) sumTxt += ` · Total ${fmtMoney.format(data.total_monto)}`;
+    if (data.total_comprobantes != null) sumTxt += ` · Comprobantes ${fmtNum.format(Number(data.total_comprobantes))}`;
+    if (data.cantidad_fisica_disponible && data.total_cantidad != null) sumTxt += ` · ${data.cantidad_modo === "peso" ? "Kg" : "Unidades"} ${fmtNum.format(Number(data.total_cantidad))}`;
     if (data.meta?.alcance) sumTxt += ` · ${data.meta.alcance}`;
     if (data.meta?.notas_semanticas?.length) sumTxt += ` · ${data.meta.notas_semanticas.join(" ")}`;
     const summaryEl = el("cc-detail-summary");
@@ -381,11 +385,15 @@
       return;
     }
     const keys = Object.keys(filas[0]);
+    const keyLabel = (key) => key === "cantidad_fisica"
+      ? (data.cantidad_modo === "peso" ? "Kg" : "Unidades")
+      : key.replace(/_/g, " ");
     const cellText = (key, value) => {
       if (value == null || value === "") return "—";
       if (typeof value === "number" && (key.includes("monto") || key.includes("importe") || key === "subtotal_desc")) {
         return fmtMoney.format(value);
       }
+      if (typeof value === "number" && (key === "cantidad_fisica" || key === "comprobantes")) return fmtNum.format(value);
       return String(value);
     };
     if (cards) {
@@ -394,7 +402,7 @@
           <dl class="grid grid-cols-2 gap-x-3 gap-y-2">
             ${keys.map((key) => `
               <div class="min-w-0 ${/nombre|descripcion|articulo|cliente/i.test(key) ? "col-span-2" : ""}">
-                <dt class="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">${escHtml(key.replace(/_/g, " "))}</dt>
+                <dt class="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">${escHtml(keyLabel(key))}</dt>
                 <dd class="break-words text-sm font-medium tabular-nums text-slate-800 dark:text-slate-100">${escHtml(cellText(key, row[key]))}</dd>
               </div>`).join("")}
           </dl>
@@ -405,7 +413,7 @@
       keys
         .map(
           (k) =>
-            `<th scope="col" class="px-2 py-2 text-[10px] font-semibold uppercase tracking-wide">${escHtml(k.replace(/_/g, " "))}</th>`,
+            `<th scope="col" class="px-2 py-2 text-[10px] font-semibold uppercase tracking-wide">${escHtml(keyLabel(k))}</th>`,
         )
         .join("") +
       "</tr>";
@@ -420,7 +428,7 @@
               const cls = wrap
                 ? "max-w-[12rem] break-words px-2 py-1.5 text-sm"
                 : "whitespace-nowrap px-2 py-1.5 text-sm tabular-nums";
-              return `<td class="${cls}">${escHtml(v)}</td>`;
+              return `<td class="${cls}" title="${escHtml(v)}">${escHtml(v)}</td>`;
             })
             .join("") +
           "</tr>"
@@ -2785,7 +2793,9 @@
       orden: el("cc-v45-order")?.value || "fecha_desc",
     };
     if (["rentabilidad", "margen_porcentaje"].includes(extra.kpi)) extra.agrupacion = el("cc-rentabilidad-grupo")?.value || "renglon";
-    if (extra.kpi === "ventas_extendidas") extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
+    if (extra.kpi === "ventas_extendidas" || ["rentabilidad", "margen_porcentaje"].includes(extra.kpi)) {
+      extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
+    }
     if (term) extra.busqueda = term;
     el("cc-detail-summary").textContent = "Cargando detalle…";
     el("cc-detail-error")?.classList.add("hidden");
@@ -2798,9 +2808,9 @@
         return;
       }
       if (el("cc-v45-export")) el("cc-v45-export").textContent = extra.kpi === "ventas_extendidas" ? "XLSX de todos los resultados" : "CSV de esta página";
-      el("cc-cantidad-modo")?.classList.toggle("hidden", extra.kpi !== "ventas_extendidas" || !data.cantidad_selector_disponible);
+      el("cc-cantidad-modo")?.classList.toggle("hidden", !["ventas_extendidas", "rentabilidad", "margen_porcentaje"].includes(extra.kpi) || !data.cantidad_selector_disponible);
       const cols = (extra.kpi === "rentabilidad" || extra.kpi === "margen_porcentaje")
-        ? (data.agrupacion ? V45_PROFIT_GROUP_COLUMNS : V45_PROFIT_COLUMNS) : extra.kpi === "ventas_extendidas"
+        ? (data.agrupacion ? V45_PROFIT_GROUP_COLUMNS : V45_PROFIT_COLUMNS).map(col => col.key === "cantidad" ? { ...col, label: data.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col) : extra.kpi === "ventas_extendidas"
           ? V45_EXTENDED_COLUMNS.map(col => col.key === "cantidad" ? { ...col, label: data.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col)
           : V45_DOC_COLUMNS;
       renderTabularDetail(data, cols, comercialCardHtml);
@@ -2864,7 +2874,7 @@
     }
     if (!comercialDetailData?.filas?.length || !comercialDetail) return;
     const columns = (comercialDetail.kpi === "rentabilidad" || comercialDetail.kpi === "margen_porcentaje")
-      ? (comercialDetailData.agrupacion ? V45_PROFIT_GROUP_COLUMNS : V45_PROFIT_COLUMNS) : comercialDetail.kpi === "ventas_extendidas"
+      ? (comercialDetailData.agrupacion ? V45_PROFIT_GROUP_COLUMNS : V45_PROFIT_COLUMNS).map(col => col.key === "cantidad" ? { ...col, label: comercialDetailData.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col) : comercialDetail.kpi === "ventas_extendidas"
         ? V45_EXTENDED_COLUMNS.map(col => col.key === "cantidad" ? { ...col, label: comercialDetailData.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col)
         : V45_DOC_COLUMNS;
     const csvCell = (value) => {
@@ -2919,9 +2929,10 @@
     const chart = brands.filter((row) => Number(row.importe) > 0).slice(0, 10).map((row) =>
       `<div class="grid grid-cols-[minmax(5rem,8rem)_1fr] items-center gap-2 text-xs"><span class="truncate" title="${escHtml(row.etiqueta)}">${escHtml(row.etiqueta)}</span><div class="h-4 rounded-sm bg-blue-600" style="width:${Math.max(1, Number(row.importe) / max * 100).toFixed(1)}%"></div></div>`
     ).join("") || '<p class="text-xs text-slate-500">Sin importes positivos.</p>';
+    const quantityLabel = data.cantidad_modo === "peso" ? "Kg" : "Unidades";
     const head = compare
       ? `<th>${groupLabel} / conciliación</th><th>Actual</th><th>Anterior</th><th>Variación</th>`
-      : `<th>${groupLabel} / conciliación</th><th>Importe renglones</th><th>Cantidad</th>`;
+      : `<th>${groupLabel} / conciliación</th><th>Importe renglones</th><th>${quantityLabel}</th>`;
     const brandRows = brands.map((row) => `<tr class="border-b border-slate-100 dark:border-slate-800"><td>${escHtml(row.etiqueta)}</td>${compare
       ? `<td>${fmtMoney.format(Number(row.importe || 0))}</td><td>${fmtMoney.format(Number(row.anterior || 0))}</td><td>${fmtMoney.format(Number(row.variacion || 0))}</td>`
       : `<td>${fmtMoney.format(Number(row.importe || 0))}</td><td>${fmtNum.format(Number(row.cantidad || 0))}</td>`}</tr>`).join("");
@@ -2933,7 +2944,7 @@
     const totalRow = !term ? `<tr class="font-bold text-amber-800 dark:text-amber-300"><td>Ventas netas (KPI)</td>${compare
       ? `<td>${fmtMoney.format(Number(data.total_importe || 0))}</td><td>${fmtMoney.format(Number(data.total_anterior || 0))}</td><td>${fmtMoney.format(Number(data.total_importe || 0) - Number(data.total_anterior || 0))}</td>`
       : `<td>${fmtMoney.format(Number(data.total_importe || 0))}</td><td></td>`}</tr>` : "";
-    visual.innerHTML = `<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]"><section class="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700"><h3 class="mb-3 text-sm font-semibold">Ventas netas por ${escHtml(groupLabel.toLowerCase())}</h3><div class="space-y-2">${chart}</div></section><section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[26rem] text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${brandRows}${subtotalRow}${adjustmentRows}${totalRow}</tbody></table></section></div><p class="mt-3 text-xs text-slate-500 dark:text-slate-300">${escHtml(data.nota || "")}</p>`;
+    visual.innerHTML = `<div class="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]"><section class="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700"><h3 class="mb-3 text-sm font-semibold">Ventas netas por ${escHtml(groupLabel.toLowerCase())}</h3><div class="space-y-2">${chart}</div></section><section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[26rem] text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${brandRows}${subtotalRow}${adjustmentRows}${totalRow}</tbody></table></section></div><p class="mt-3 text-xs text-slate-500 dark:text-slate-300">${escHtml(data.nota || "")}</p>`;
     visual.classList.remove("hidden");
     el("cc-detail-table-wrap")?.classList.add("hidden");
     el("cc-detail-cards")?.classList.add("hidden");
@@ -2984,22 +2995,26 @@
     }
     const period = data.periodo ? `${data.periodo.inicio} a ${data.periodo.fin}` : "";
     const compPeriod = data.comparacion ? `${data.comparacion.inicio} a ${data.comparacion.fin}` : "";
+    const physical = Boolean(data.cantidad_fisica_disponible);
+    const physicalLabel = data.cantidad_modo === "peso" ? "Kg" : "Unidades";
+    const countLabel = RESUMEN_GLOBAL_KPIS.has(state.vista) ? "Registros" : "Comprobantes";
     const head = compare
-      ? "<th>Descripción</th><th>Período 1</th><th>Período 2</th><th>Variación</th><th>Variación %</th><th>Indicador</th>"
-      : "<th>Pos.</th><th>Descripción</th><th>Importe</th><th>% part.</th><th>Cantidad</th>";
+      ? `<th>Descripción</th><th>Período 1</th><th>Período 2</th><th>Variación</th><th>Variación %</th><th>Indicador</th>${physical ? `<th>Comprobantes</th><th>${physicalLabel}</th>` : ""}`
+      : `<th>Pos.</th><th>Descripción</th><th>Importe</th><th>% part.</th><th>${countLabel}</th>${physical ? `<th>${physicalLabel}</th>` : ""}`;
     const body = rows.map((row, index) => {
       const direction = Number(row.variacion || 0) > 0 ? "↑ Sube" : Number(row.variacion || 0) < 0 ? "↓ Baja" : "— Estable";
       const color = Number(row.variacion || 0) > 0 ? "text-green-700 dark:text-green-400" : Number(row.variacion || 0) < 0 ? "text-red-700 dark:text-red-400" : "text-slate-500";
       return `<tr class="border-b border-slate-100 dark:border-slate-800">${compare
-        ? `<td>${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${format(row.anterior)}</td><td>${format(row.variacion)}</td><td>${row.variacion_pct == null ? "Nuevo" : `${fmtNum.format(row.variacion_pct)} %`}</td><td class="${color}">${direction}</td>`
-        : `<td>${index + 1}</td><td>${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${pct(row.importe)}</td><td>${fmtNum.format(Number(row.cantidad || 0))}</td>`}</tr>`;
+        ? `<td title="${escHtml(row.etiqueta)}">${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${format(row.anterior)}</td><td>${format(row.variacion)}</td><td>${row.variacion_pct == null ? "Nuevo" : `${fmtNum.format(row.variacion_pct)} %`}</td><td class="${color}">${direction}</td>${physical ? `<td>${fmtNum.format(Number(row.comprobantes || 0))}</td><td>${fmtNum.format(Number(row.cantidad_fisica || 0))}</td>` : ""}`
+        : `<td>${index + 1}</td><td class="truncate" title="${escHtml(row.etiqueta)}">${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${pct(row.importe)}</td><td>${fmtNum.format(Number(row.comprobantes ?? row.cantidad ?? 0))}</td>${physical ? `<td>${fmtNum.format(Number(row.cantidad_fisica || 0))}</td>` : ""}`}</tr>`;
     }).join("");
     const totalRow = compare
-      ? `<td>Total</td><td>${format(total)}</td><td>${format(previous)}</td><td>${format(total - previous)}</td><td>${previous ? `${fmtNum.format((total - previous) / Math.abs(previous) * 100)} %` : "Nuevo"}</td><td></td>`
-      : `<td></td><td>Total general</td><td>${format(total)}</td><td>${total ? "100 %" : "—"}</td><td>${fmtNum.format(Number(data.total_cantidad || 0))}</td>`;
-    visual.innerHTML = `<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+      ? `<td>Total</td><td>${format(total)}</td><td>${format(previous)}</td><td>${format(total - previous)}</td><td>${previous ? `${fmtNum.format((total - previous) / Math.abs(previous) * 100)} %` : "Nuevo"}</td><td></td>${physical ? `<td>${fmtNum.format(Number(data.total_comprobantes || 0))}</td><td>${fmtNum.format(Number(data.total_cantidad_fisica || 0))}</td>` : ""}`
+      : `<td></td><td>Total general</td><td>${format(total)}</td><td>${total ? "100 %" : "—"}</td><td>${fmtNum.format(Number(data.total_comprobantes ?? data.total_cantidad ?? 0))}</td>${physical ? `<td>${fmtNum.format(Number(data.total_cantidad_fisica || 0))}</td>` : ""}`;
+    const columnCount = (compare ? 6 : 5) + (physical ? compare ? 2 : 1 : 0);
+    visual.innerHTML = `<div class="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
       <section class="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700"><h3 class="mb-3 text-sm font-semibold">${compare ? "Análisis por períodos" : "Ranking"}</h3>${chart}</section>
-      <section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[34rem] text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="6">Sin datos.</td></tr>'}<tr class="font-bold text-amber-800 dark:text-amber-300">${totalRow}</tr></tbody></table></section>
+      <section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="cc-ranking-table ${compare ? "is-compare" : "is-ranking"} ${physical ? "has-physical" : ""} w-full table-fixed text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${columnCount}">Sin datos.</td></tr>`}<tr class="font-bold text-amber-800 dark:text-amber-300">${totalRow}</tr></tbody></table></section>
     </div><p class="mt-3 text-xs text-slate-500 dark:text-slate-300">${escHtml(data.nota || "")}${data.truncado ? " Se muestran hasta 500 posiciones." : ""} Los importes cero o negativos permanecen en la tabla; el gráfico de torta usa sólo valores positivos.</p>`;
     visual.classList.remove("hidden");
     el("cc-detail-table-wrap")?.classList.add("hidden");
@@ -3015,9 +3030,11 @@
     if (!state) return;
     const term = (el("cc-v45-search")?.value || "").trim();
     const extra = { vista: state.vista, limit: "100", offset: String(state.offset) };
+    if (state.urlKey === "compras_v45" && ["comprobantes", "proveedores"].includes(state.vista)) extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
     if (state.resumen) {
       extra.modo = state.mode;
       if (state.mode !== "documentos") extra.agrupar_por = el("cc-v45-group")?.value || "entidad";
+      if (["ventas", "compras_netas"].includes(state.vista) && state.mode !== "documentos") extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
     }
     if (term) extra.busqueda = term;
     const requestId = (state.requestId || 0) + 1;
@@ -3038,6 +3055,7 @@
         return;
       }
       genericV45DetailData = data;
+      el("cc-cantidad-modo")?.classList.toggle("hidden", !data.cantidad_selector_disponible || !(state.resumen && ["ventas", "compras_netas"].includes(state.vista) && state.mode !== "documentos" || state.urlKey === "compras_v45" && ["comprobantes", "proveedores"].includes(state.vista)));
       if (state.resumen && state.mode !== "documentos") {
         renderResumenRanking(data, state);
         return;
@@ -3099,11 +3117,13 @@
     clearDetailContent();
     if (["resumen_v45", "libros_v45", "gastos_v45", "contable_v45", "impositivo_v45", "logistica_v45", "compras_v45", "preparacion_v45", "financiero_v45"].includes(urlKey) && vista) {
       const resumen = urlKey === "resumen_v45";
-      genericV45Detail = { base, vista, offset: 0, resumen, mode: resumen ? "ranking" : "documentos" };
+      genericV45Detail = { base, vista, urlKey, offset: 0, resumen, mode: resumen ? "ranking" : "documentos" };
       const controls = el("cc-v45-detail-controls");
       controls?.classList.remove("hidden");
       controls?.classList.add("flex");
       if (el("cc-v45-search")) el("cc-v45-search").value = "";
+      if (el("cc-cantidad-modo")) el("cc-cantidad-modo").value = "unidad";
+      el("cc-cantidad-modo")?.classList.add("hidden");
       el("cc-v45-order")?.classList.add("hidden");
       for (const id of ["cc-v45-view", "cc-v45-group", "cc-v45-chart-mode"]) {
         el(id)?.classList.toggle("hidden", !resumen);
@@ -3356,9 +3376,13 @@
       void loadComercialDetail();
     });
     el("cc-cantidad-modo")?.addEventListener("change", () => {
-      if (!comercialDetail || comercialDetail.kpi !== "ventas_extendidas") return;
-      comercialDetail.offset = 0;
-      void loadComercialDetail();
+      if (comercialDetail && ["ventas_extendidas", "rentabilidad", "margen_porcentaje"].includes(comercialDetail.kpi)) {
+        comercialDetail.offset = 0;
+        void loadComercialDetail();
+      } else if (genericV45Detail?.resumen && genericV45Detail.vista === "ventas" && genericV45Detail.mode !== "documentos") {
+        genericV45Detail.offset = 0;
+        void loadGenericV45Detail();
+      }
     });
     el("cc-rentabilidad-grupo")?.addEventListener("change", () => {
       if (!comercialDetail || !["rentabilidad", "margen_porcentaje"].includes(comercialDetail.kpi)) return;

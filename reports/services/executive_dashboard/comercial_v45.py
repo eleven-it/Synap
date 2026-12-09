@@ -358,6 +358,7 @@ def _detail_expression(kpi: str, *, gross: bool) -> tuple[str, str, str]:
 def list_comercial_v45_detail(
     cursor, filters: DashboardFilters, *, kpi: str, gross: bool = False,
     allow_cost: bool = False, order: str = "fecha_desc", agrupacion: str = "renglon",
+    cantidad_modo: str = "unidad",
 ) -> dict:
     """Grilla buscable y paginada; conteo y monto salen de idéntico WHERE."""
     if kpi not in COMERCIAL_V45_DETAIL_KEYS:
@@ -370,10 +371,12 @@ def list_comercial_v45_detail(
 
             result = list_rentabilidad_agrupada(
                 cursor, filters, dimension=agrupacion, gross=gross, order=order,
+                cantidad_modo=cantidad_modo,
             )
             result["kpi"] = kpi
             return result
-        return _list_profit_detail(cursor, filters, kpi=kpi, gross=gross, order=order)
+        return _list_profit_detail(cursor, filters, kpi=kpi, gross=gross, order=order,
+                                   cantidad_modo=cantidad_modo)
 
     table, condition, amount = _detail_expression(kpi, gross=gross)
     scope, scope_params = _scope("d", filters)
@@ -427,7 +430,12 @@ def list_comercial_v45_detail(
     return result
 
 
-def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: bool, order: str) -> dict:
+def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: bool,
+                        order: str, cantidad_modo: str = "unidad") -> dict:
+    from .cantidad_fisica import cantidad_habilitada, expresion_cantidad, validar_modo
+
+    selector_habilitado = cantidad_habilitada(cursor)
+    validar_modo(cantidad_modo, selector_habilitado)
     scope, scope_params = _stock_scope(filters)
     if gross:
         sale = "COALESCE(s.PrecioNetoxR,0)+COALESCE(s.PrecioIVAxR,0)+COALESCE(s.ImpIB,0)+COALESCE(s.impuesto_interno_subtotal,0)"
@@ -448,12 +456,18 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
         pattern = "%" + filters.busqueda.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         where += " AND (COALESCE(a.NombreArticulo,'') LIKE %s OR COALESCE(s.CodigoArticulo,'') LIKE %s)"
         params.extend([pattern, pattern])
-    from_where = "FROM stock s LEFT JOIN articulo a ON a.IDArt = s.IDArt WHERE " + where
+    from_where = (
+        "FROM stock s LEFT JOIN articulo a ON a.IDArt = s.IDArt " +
+        ("LEFT JOIN unidmed um ON um.id_unimed=a.id_unimed " if selector_habilitado else "") +
+        "WHERE " + where
+    )
     cursor.execute(
         f"SELECT COUNT(*), COALESCE(SUM({profit_expr}),0), "
-        f"COALESCE(SUM({net_expr}),0), COALESCE(SUM({cost_expr}),0) {from_where}", params,
+        f"COALESCE(SUM({net_expr}),0), COALESCE(SUM({cost_expr}),0), "
+        f"COALESCE(SUM({expresion_cantidad(cantidad_modo, selector_habilitado, absoluta=False)}),0) "
+        f"{from_where}", params,
     )
-    aggregate = cursor.fetchone() or (0, 0, 0, 0)
+    aggregate = cursor.fetchone() or (0, 0, 0, 0, 0)
     ordering = {
         "fecha_desc": "s.Fecha DESC, s.CodigoMovimiento DESC",
         "fecha_asc": "s.Fecha ASC, s.CodigoMovimiento ASC",
@@ -464,7 +478,8 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
     cursor.execute(
         f"""SELECT s.CodigoMovimiento, DATE_FORMAT(s.Fecha,'%%Y-%%m-%%d'),
             s.TipoComp, s.CodigoArticulo, COALESCE(a.NombreArticulo,''),
-            s.Cantidad, {net_expr} AS venta, {cost_expr} AS costo,
+            {expresion_cantidad(cantidad_modo, selector_habilitado, absoluta=False)} cantidad,
+            {net_expr} AS venta, {cost_expr} AS costo,
             {profit_expr} AS rentabilidad
             {from_where} ORDER BY {ordering} LIMIT %s OFFSET %s""",
         params + [filters.limit, filters.offset],
@@ -496,4 +511,7 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
         result["subtotal_renglones"] = round_money(total)
     result["kpi"] = kpi
     result["orden"] = order
+    result["cantidad_modo"] = cantidad_modo
+    result["cantidad_selector_disponible"] = selector_habilitado
+    result["total_cantidad"] = round_money(aggregate[4])
     return result

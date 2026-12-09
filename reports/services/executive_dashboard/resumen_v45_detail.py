@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .base import DashboardFilters, build_paginated_response, comparison_filters, round_money
 from .comercial_v45 import _scope as _sales_scope
+from .cantidad_fisica import cantidad_habilitada, expresion_cantidad, validar_modo
 from .resumen_v45 import (
     _CREDIT_TYPES, _DEBIT_TYPES, _INVOICE_TYPES, _period, _purchase_scope,
     _purchase_account_source, _sales_account_source, _sales_amount, _table_exists,
@@ -209,22 +210,70 @@ def list_resumen_v45_detail(
 
 
 def _ranking_source(cursor, filters: DashboardFilters, key: str, gross: bool,
-                    dimension: str):
+                    dimension: str, cantidad_modo: str = "unidad",
+                    selector_habilitado: bool = False):
     """Agrupa documentos del KPI; ventas por marca usa renglones y se declara aparte."""
-    if dimension == "vendedor":
-        if key != "ventas":
-            raise ValueError("Vendedor sólo corresponde a ventas")
+    if key == "ventas" and dimension in {"vendedor", "entidad"}:
         scope, scope_params = _sales_scope("cc", filters)
+        physical = expresion_cantidad(cantidad_modo, selector_habilitado, absoluta=False)
+        unit_join = ("LEFT JOIN articulo a ON a.IDArt=s.IDArt "
+                     "LEFT JOIN unidmed um ON um.id_unimed=a.id_unimed "
+                     if selector_habilitado else "")
+        physical_source = (
+            "LEFT JOIN (SELECT s.CodigoMovimiento,SUM(" + physical + ") cantidad_fisica "
+            "FROM stock s " + unit_join +
+            "WHERE s.Fecha >= %s AND s.Fecha < %s AND s.CodigoMovimiento<>0 "
+            "AND s.Anulado='No' AND COALESCE(s.visualiza_ensamble,'No')<>'Si' "
+            "AND s.TipoComp IN ('Venta','Venta TPV','Devol - Cliente','ND Anul NC') "
+            "GROUP BY s.CodigoMovimiento) q ON q.CodigoMovimiento=cc.CodigoMovimiento "
+        )
+        seller = dimension == "vendedor"
+        label = ("COALESCE(NULLIF(v.Nombre,''),'Sin vendedor')" if seller else
+                 "COALESCE(NULLIF(c.nombre_cliente,''),'Sin cliente')")
+        entity_join = ("LEFT JOIN viajantes v ON v.CodViajante=cc.CodViajante " if seller else
+                       "LEFT JOIN cliente c ON c.Codigo=cc.Codigo ")
         return (
-            "SELECT COALESCE(NULLIF(v.Nombre,''),'Sin vendedor') etiqueta,"
-            f"{_sales_amount(gross)} importe,1 cantidad "
-            "FROM cuentacliente cc LEFT JOIN viajantes v ON v.CodViajante=cc.CodViajante "
+            f"SELECT {label} etiqueta,{_sales_amount(gross)} importe,"
+            "1 cantidad,COALESCE(q.cantidad_fisica,0) cantidad_fisica "
+            "FROM cuentacliente cc " + entity_join + physical_source +
             "WHERE cc.Fecha >= %s AND cc.Fecha < %s AND cc.CodigoMovimiento<>0 "
             "AND cc.Anulado='No' "
             f"AND cc.TipoComprobante IN ({_CREDIT_TYPES},{_DEBIT_TYPES}){scope}",
-            _period(filters) + scope_params, ("cuentacliente", "viajantes"),
-            "Mismo importe de cabecera que Ventas netas.",
+            _period(filters) + _period(filters) + scope_params,
+            ("cuentacliente", "stock", "viajantes" if seller else "cliente"),
+            "Comprobantes de cabecera y cantidad física de sus renglones; importes de cabecera.",
         )
+    if key == "compras_netas" and dimension == "entidad":
+        scope, scope_params = _purchase_scope("cp", filters)
+        physical = expresion_cantidad(cantidad_modo, selector_habilitado)
+        unit_join = ("LEFT JOIN articulo a ON a.IDArt=s.IDArt "
+                     "LEFT JOIN unidmed um ON um.id_unimed=a.id_unimed "
+                     if selector_habilitado else "")
+        physical_source = (
+            "LEFT JOIN (SELECT s.CodigoMovimiento,SUM(" + physical + ") cantidad_fisica "
+            "FROM stock s " + unit_join +
+            "WHERE s.Fecha >= %s AND s.Fecha < %s AND s.CodigoMovimiento<>0 "
+            "AND s.Anulado='No' AND COALESCE(s.visualiza_ensamble,'No')<>'Si' "
+            "AND s.TipoComp IN ('Compra','Devol - Proveedor','ND Anul NC','Anul NC Devol') "
+            "GROUP BY s.CodigoMovimiento) q ON q.CodigoMovimiento=cp.CodigoMovimiento "
+        )
+        return (
+            "SELECT COALESCE(NULLIF(p.Nombre,''),'Sin proveedor') etiqueta,"
+            "CASE WHEN cp.TipoComprobante='NC' THEN -COALESCE(cp.SubtotalDesc,0) "
+            "ELSE COALESCE(cp.SubtotalDesc,0) END importe,1 cantidad,"
+            "CASE WHEN cp.TipoComprobante='NC' THEN -COALESCE(q.cantidad_fisica,0) "
+            "ELSE COALESCE(q.cantidad_fisica,0) END cantidad_fisica "
+            "FROM cuentaproveedor cp LEFT JOIN proveedor p ON p.Codigo=cp.Codigo "
+            + physical_source +
+            "WHERE cp.Fecha >= %s AND cp.Fecha < %s AND cp.CodigoMovimiento<>0 "
+            "AND cp.Anulado='No' AND cp.TipoComprobante IN ('FA','FB','FC','FE','FM','NC','ND')"
+            + scope,
+            _period(filters) + _period(filters) + scope_params,
+            ("cuentaproveedor", "proveedor", "stock"),
+            "Comprobantes de compra y cantidad física de sus renglones; importes de cabecera.",
+        )
+    if dimension == "vendedor":
+        raise ValueError("Vendedor sólo corresponde a ventas")
     if dimension == "marca":
         if key != "ventas":
             raise ValueError("Marca sólo corresponde a ventas")
@@ -239,7 +288,8 @@ def _ranking_source(cursor, filters: DashboardFilters, key: str, gross: bool,
             f"CASE WHEN cc.TipoComprobante IN ({_CREDIT_TYPES}) "
             f"THEN -({line}) ELSE ({line}) END importe,"
             f"CASE WHEN cc.TipoComprobante IN ({_CREDIT_TYPES}) "
-            "THEN -COALESCE(st.Cantidad,0) ELSE COALESCE(st.Cantidad,0) END cantidad "
+            "THEN -COALESCE(st.Cantidad,0) ELSE COALESCE(st.Cantidad,0) END cantidad,"
+            "0 cantidad_fisica "
             "FROM stock st JOIN cuentacliente cc ON cc.CodigoMovimiento=st.CodigoMovimiento "
             "JOIN articulo a ON a.IDArt=st.IDArt "
             "LEFT JOIN marca m ON m.CodMarca=a.CodigoMarca "
@@ -258,13 +308,13 @@ def _ranking_source(cursor, filters: DashboardFilters, key: str, gross: bool,
         if key == "venta_cuenta_corriente" else False,
     )
     return (f"SELECT COALESCE(NULLIF(q.entidad,''),'Sin especificar') etiqueta,"
-            "q.importe importe,1 cantidad FROM (" + source + ") q",
+            "q.importe importe,1 cantidad,0 cantidad_fisica FROM (" + source + ") q",
             params, required, "Agrupado por entidad del documento.")
 
 
 def list_resumen_v45_ranking(cursor, filters: DashboardFilters, *, key: str,
                             dimension: str = "entidad", gross: bool = False,
-                            compare: bool = False) -> dict:
+                            compare: bool = False, cantidad_modo: str = "unidad") -> dict:
     """Ranking y comparación de períodos para la apertura visual de cada KPI."""
     if key not in RESUMEN_V45_DETAIL_KEYS or dimension not in RANKING_DIMENSIONS:
         raise ValueError("Indicador o agrupación inválida")
@@ -274,39 +324,47 @@ def list_resumen_v45_ranking(cursor, filters: DashboardFilters, *, key: str,
         return {"disponible": False, "motivo": "sin_alcance_territorial", "filas": []}
     if compare and key in GLOBAL_KEYS:
         return {"disponible": False, "motivo": "saldo_sin_periodo", "filas": []}
+    physical_view = key in {"ventas", "compras_netas"}
+    selector_habilitado = cantidad_habilitada(cursor) if physical_view else False
+    validar_modo(cantidad_modo, selector_habilitado if physical_view else False)
     if key == "ventas" and dimension in PRODUCT_DIMENSIONS:
         from .ventas_marca_conciliacion import list_ventas_marca_conciliada
 
         return list_ventas_marca_conciliada(cursor, filters, gross=gross,
-                                             compare=compare, dimension=dimension)
+                                             compare=compare, dimension=dimension,
+                                             cantidad_modo=cantidad_modo)
 
     def grouped(period_filters):
         source, params, required, note = _ranking_source(
-            cursor, period_filters, key, gross, dimension,
+            cursor, period_filters, key, gross, dimension, cantidad_modo,
+            selector_habilitado,
         )
         missing = [table for table in required if not _table_exists(cursor, table)]
         if missing:
-            return None, note, missing, 0, 0
+            return None, note, missing, 0, 0, 0
         search = ""
         if filters.busqueda:
             search = " WHERE r.etiqueta LIKE %s"
             params = params + [f"%{filters.busqueda}%"]
         cursor.execute(
-            f"SELECT COALESCE(SUM(r.importe),0),COALESCE(SUM(r.cantidad),0) "
+            f"SELECT COALESCE(SUM(r.importe),0),COALESCE(SUM(r.cantidad),0),"
+            "COALESCE(SUM(r.cantidad_fisica),0) "
             f"FROM ({source}) r{search}", params,
         )
-        amount, quantity = cursor.fetchone() or (0, 0)
+        amount, quantity, physical_quantity = cursor.fetchone() or (0, 0, 0)
         cursor.execute(
-            f"SELECT r.etiqueta,SUM(r.importe) importe,SUM(r.cantidad) cantidad "
+            f"SELECT r.etiqueta,SUM(r.importe) importe,SUM(r.cantidad) cantidad,"
+            "SUM(r.cantidad_fisica) cantidad_fisica "
             f"FROM ({source}) r{search} GROUP BY r.etiqueta "
             "ORDER BY ABS(SUM(r.importe)) DESC,r.etiqueta LIMIT 500",
             params,
         )
         return ([dict(zip((field[0] for field in cursor.description), row))
                 for row in cursor.fetchall() or []], note, [],
-                round_money(amount), float(quantity or 0))
+                round_money(amount), float(quantity or 0),
+                round_money(physical_quantity))
 
-    current, note, missing, current_total, current_qty = grouped(filters)
+    current, note, missing, current_total, current_qty, current_physical = grouped(filters)
     if missing:
         return {"disponible": False, "motivo": "tablas_faltantes",
                 "tablas_faltantes": missing, "filas": []}
@@ -314,7 +372,7 @@ def list_resumen_v45_ranking(cursor, filters: DashboardFilters, *, key: str,
     previous_filters = comparison_filters(filters) if compare else None
     previous_total = 0
     if previous_filters:
-        prior, _, missing, previous_total, _ = grouped(previous_filters)
+        prior, _, missing, previous_total, _, _ = grouped(previous_filters)
         if missing:
             return {"disponible": False, "motivo": "tablas_faltantes",
                     "tablas_faltantes": missing, "filas": []}
@@ -326,8 +384,11 @@ def list_resumen_v45_ranking(cursor, filters: DashboardFilters, *, key: str,
         actual = float(by_current.get(label, {}).get("importe") or 0)
         previous = float(by_previous.get(label, {}).get("importe") or 0)
         qty = float(by_current.get(label, {}).get("cantidad") or 0)
+        physical_qty = float(by_current.get(label, {}).get("cantidad_fisica") or 0)
         rows.append({"etiqueta": label, "importe": round_money(actual),
-                     "cantidad": qty, "anterior": round_money(previous),
+                     "cantidad": qty, "comprobantes": int(qty),
+                     "cantidad_fisica": round_money(physical_qty),
+                     "anterior": round_money(previous),
                      "variacion": round_money(actual - previous),
                      "variacion_pct": round((actual - previous) / abs(previous) * 100, 2)
                      if previous else None})
@@ -336,6 +397,11 @@ def list_resumen_v45_ranking(cursor, filters: DashboardFilters, *, key: str,
         "total_importe": current_total,
         "total_anterior": previous_total,
         "total_cantidad": current_qty,
+        "total_comprobantes": int(current_qty),
+        "total_cantidad_fisica": current_physical,
+        "cantidad_fisica_disponible": physical_view and dimension in {"entidad", "vendedor"},
+        "cantidad_modo": cantidad_modo,
+        "cantidad_selector_disponible": selector_habilitado,
         "periodo": {"inicio": filters.fecha_inicio_str, "fin": filters.fecha_fin_str},
         "comparacion": ({"inicio": previous_filters.fecha_inicio_str,
                          "fin": previous_filters.fecha_fin_str} if previous_filters else None),

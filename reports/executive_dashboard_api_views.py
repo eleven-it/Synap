@@ -322,6 +322,7 @@ class ExecutiveDashboardResumenV45DetailAPIView(ExecutiveDashboardMixin, APIView
         gross = str(request.query_params.get("incluir_impuestos", "")).lower() in {"1", "true", "si"}
         mode = request.query_params.get("modo", "documentos")
         dimension = request.query_params.get("agrupar_por", "entidad")
+        cantidad_modo = request.query_params.get("cantidad_modo", "unidad")
         if mode not in {"documentos", "ranking", "comparacion"}:
             return Response({"detail": "Vista de detalle inválida."}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -330,7 +331,8 @@ class ExecutiveDashboardResumenV45DetailAPIView(ExecutiveDashboardMixin, APIView
                     list_resumen_v45_detail(cursor, filters, key=key, gross=gross)
                     if mode == "documentos" else
                     list_resumen_v45_ranking(cursor, filters, key=key, dimension=dimension,
-                                            gross=gross, compare=mode == "comparacion")
+                                            gross=gross, compare=mode == "comparacion",
+                                            cantidad_modo=cantidad_modo)
                 )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -458,6 +460,7 @@ class ExecutiveDashboardComercialVentasV45DetailAPIView(ExecutiveDashboardMixin,
                         allow_cost=user_has_permission(request.user, "reports.view_managerial"),
                         order=request.query_params.get("orden", "fecha_desc"),
                         agrupacion=request.query_params.get("agrupacion", "renglon"),
+                        cantidad_modo=request.query_params.get("cantidad_modo", "unidad"),
                     )
         except PermissionError:
             return Response({"detail": "Sin permiso de costos."}, status=status.HTTP_403_FORBIDDEN)
@@ -590,7 +593,12 @@ class ExecutiveDashboardComprasV45DetailAPIView(ExecutiveDashboardMixin, APIView
             return Response({"detail": "Vista de compras inválida."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             with legacy_cursor(filters.base_empresa) as cursor:
-                payload = list_compras_v45_detail(cursor, filters, view=view)
+                payload = list_compras_v45_detail(
+                    cursor, filters, view=view,
+                    cantidad_modo=request.query_params.get("cantidad_modo", "unidad"),
+                )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except LegacyReadError as exc:
             return self._legacy_error_response(exc)
         except Exception as exc:
