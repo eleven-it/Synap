@@ -16,10 +16,10 @@ class SalesCursor:
 
     def execute(self, sql, params=None):
         self.calls.append((sql, list(params or [])))
-        if "FROM stock st" in sql:
-            self.kind = "stock"
-        elif "SELECT COALESCE(SUM(CASE" in sql:
+        if "AND NOT EXISTS" in sql:
             self.kind = "without_stock"
+        elif "FROM stock st" in sql:
+            self.kind = "stock"
         elif "SELECT COALESCE(SUM(" in sql:
             self.kind = "header"
         else:

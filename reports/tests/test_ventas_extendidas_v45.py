@@ -67,3 +67,4 @@ class VentasExtendidasTest(TestCase):
         self.assertIn("a.cantidad_promedio_bulto", page_sql)
         self.assertIn("LEFT JOIN unidmed um", page_sql)
         self.assertIn("s.PrecioNetoxR", page_sql)
+        self.assertIn("LIKE 'KG%'", page_sql % tuple(cursor.calls[1][1]))

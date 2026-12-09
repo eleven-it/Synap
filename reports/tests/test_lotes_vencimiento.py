@@ -42,6 +42,7 @@ class LotesVencimientoTest(TestCase):
         count_sql, count_params = cursor.calls[0]
         page_sql, page_params = cursor.calls[1]
         self.assertIn("HAVING saldo>0", count_sql)
+        self.assertIn("lote l STRAIGHT_JOIN stock s", count_sql)
         self.assertIn("s.CodDeposito IN (%s)", count_sql)
         self.assertEqual(count_params, ["2027-03-10", "2026-12-10", 4])
         self.assertIn("ORDER BY q.fecha_vto_lote", page_sql)

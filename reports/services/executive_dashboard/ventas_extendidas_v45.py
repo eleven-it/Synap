@@ -10,7 +10,8 @@ from .resumen_v45 import _table_exists
 
 
 def _cantidad_habilitada(cursor) -> bool:
-    if not _table_exists(cursor, "configuracion") or not _table_exists(cursor, "unidmed"):
+    if any(not _table_exists(cursor, table) for table in
+           ("configuracion", "unidmed", "articulo", "stock")):
         return False
     cursor.execute(
         "SELECT COUNT(*) FROM information_schema.columns "
@@ -20,14 +21,16 @@ def _cantidad_habilitada(cursor) -> bool:
         "('cantidad_promedio_bulto','id_unimed')) OR "
         "(table_name='unidmed' AND column_name IN "
         "('id_unimed','descrip_corta','nombre_unimed')) OR "
-        "(table_name='configuracion' AND column_name IN "
-        "('usa_multiplica_bulto_promedio','tipo_balanza')))"
+        "(table_name='configuracion' AND column_name='usa_multiplica_bulto_promedio'))"
     )
-    if int((cursor.fetchone() or (0,))[0] or 0) != 8:
+    if int((cursor.fetchone() or (0,))[0] or 0) != 7:
         return False
-    cursor.execute("SELECT usa_multiplica_bulto_promedio,tipo_balanza FROM configuracion LIMIT 1")
-    row = cursor.fetchone() or ("No", "")
-    return str(row[0] or "").strip().lower() == "si" and str(row[1] or "").strip().lower() == "bascula"
+    cursor.execute(
+        "SELECT COALESCE(MAX(CASE WHEN "
+        "UPPER(TRIM(COALESCE(usa_multiplica_bulto_promedio,'No')))='SI' "
+        "THEN 1 ELSE 0 END),0) FROM configuracion"
+    )
+    return int((cursor.fetchone() or (0,))[0] or 0) > 0
 
 
 def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "fecha_desc",
@@ -61,7 +64,7 @@ def list_ventas_extendidas(cursor, filters: DashboardFilters, *, order: str = "f
     if selector_habilitado:
         unit = ("UPPER(COALESCE(NULLIF(TRIM(um.descrip_corta),''),"
                 "NULLIF(TRIM(um.nombre_unimed),''),'Unidad'))")
-        weighted = f"({unit} LIKE 'KG%' OR {unit} LIKE '%KILO%' OR {unit} LIKE '%PESO%')"
+        weighted = f"({unit} LIKE 'KG%%' OR {unit} LIKE '%%KILO%%' OR {unit} LIKE '%%PESO%%')"
         quantity = (
             f"CASE WHEN {weighted} THEN ABS(COALESCE(s.Cantidad,0)) "
             "ELSE ABS(COALESCE(s.Cantidad,0))*GREATEST(COALESCE(a.cantidad_promedio_bulto,0),0) END"

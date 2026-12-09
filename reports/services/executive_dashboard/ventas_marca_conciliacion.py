@@ -46,10 +46,12 @@ def _period_rows(cursor, filters: DashboardFilters, gross: bool,
         period + stock_scope_params,
     )
     brands = []
+    subtotal_raw = Decimal(0)
     for brand, name, net, quantity in cursor.fetchall() or []:
         brand = int(brand or 0)
         if not net and not quantity:
             continue
+        subtotal_raw += _money(net)
         brands.append({
             "etiqueta": name or (f"Sin {dimension}" if not brand else f"{dimension.title()} {brand}"),
             "id_marca": brand if dimension == "marca" else None,
@@ -58,7 +60,10 @@ def _period_rows(cursor, filters: DashboardFilters, gross: bool,
             "tipo_fila": dimension,
         })
     brands.sort(key=lambda row: (-row["importe"], row["etiqueta"], row["id_grupo"]))
-    subtotal = sum((_money(row["importe"]) for row in brands), Decimal(0))
+    group_count = len(brands)
+    subtotal = _money(round_money(subtotal_raw))
+    visible_subtotal = sum((_money(row["importe"]) for row in brands), Decimal(0))
+    group_rounding = round_money(subtotal - visible_subtotal)
 
     cc_scope, cc_scope_params = _scope("cc", filters)
     cursor.execute(
@@ -73,6 +78,7 @@ def _period_rows(cursor, filters: DashboardFilters, gross: bool,
         cursor, filters, gross=gross, venta_stock=subtotal, venta_cabecera=kpi,
     )
     adjustments = (
+        ("Redondeo de grupos", group_rounding),
         ("NC sin artículos", conciliacion["nc_sin_articulos"]),
         ("ND sin artículos", conciliacion["nd_sin_articulos"]),
         ("Facturas sin artículos", conciliacion["facturas_sin_articulos"]),
@@ -85,7 +91,8 @@ def _period_rows(cursor, filters: DashboardFilters, gross: bool,
         "filas": brands, "kpi": round_money(kpi),
         "subtotal_marcas": round_money(subtotal),
         "subtotal_articulos": round_money(subtotal),
-        "cantidad_marcas": len(brands) - len(adjustments),
+        "cantidad_marcas": group_count,
+        "redondeo_grupos": group_rounding,
         **conciliacion,
     }
 
