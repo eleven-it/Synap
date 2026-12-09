@@ -1,4 +1,4 @@
-"""Regresión del descuadre marca vs vendedor del tablero Jesels."""
+"""Los grupos de marca suman stock; el pie explica cabeceras sin artículos."""
 from datetime import date
 from unittest import TestCase
 from unittest.mock import patch
@@ -16,10 +16,10 @@ class SalesCursor:
 
     def execute(self, sql, params=None):
         self.calls.append((sql, list(params or [])))
-        if "SELECT COALESCE(a.CodigoMarca,0)" in sql:
+        if "FROM stock st" in sql:
             self.kind = "stock"
-        elif "SELECT COALESCE(cc.id_marca,0)" in sql:
-            self.kind = "notes"
+        elif "SELECT COALESCE(SUM(CASE" in sql:
+            self.kind = "without_stock"
         elif "SELECT COALESCE(SUM(" in sql:
             self.kind = "header"
         else:
@@ -28,14 +28,13 @@ class SalesCursor:
     def fetchall(self):
         if self.kind == "stock":
             return [(1, "PUM", 1000, 20), (2, "PUS", 300, 5)]
-        if self.kind == "notes":
-            return [(1, "PUM", 100, 0, 1), (2, "PUS", 0, 20, 1),
-                    (0, "", 50, 10, 2)]
         raise AssertionError(self.kind)
 
     def fetchone(self):
         if self.kind == "header":
-            return (1080, 5)
+            return (1080,)
+        if self.kind == "without_stock":
+            return (-50, 10, 5)
         raise AssertionError(self.kind)
 
 
@@ -47,62 +46,65 @@ class MarcaConciliacionTest(TestCase):
             sucursales_filtro=(1,), puntos_venta=(2,),
         )
 
-    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._has_id_marca", return_value=True)
     @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._table_exists", return_value=True)
-    def test_marca_nc_nd_y_ajustes_concilian_kpi(self, _tables, _field):
+    def test_marcas_suman_stock_y_el_pie_concilia_cabeceras(self, _tables):
         cursor = SalesCursor()
         result = list_ventas_marca_conciliada(cursor, self.filters())
         rows = {row["etiqueta"]: row for row in result["filas"]}
-
         self.assertEqual(result["total_importe"], 1080)
         self.assertEqual(sum(row["importe"] for row in result["filas"]), 1080)
-        self.assertEqual(rows["PUM"]["importe"], 900)
-        self.assertEqual(rows["PUM"]["nc"], 100)
-        self.assertEqual(rows["PUS"]["importe"], 320)
-        self.assertEqual(rows["PUS"]["nd"], 20)
-        self.assertEqual(rows["NC sin marca asignada"]["importe"], -50)
-        self.assertEqual(rows["ND sin marca asignada"]["importe"], 10)
+        self.assertEqual(result["conciliacion"]["subtotal_marcas"], 1300)
+        self.assertEqual(rows["PUM"]["importe"], 1000)
+        self.assertEqual(rows["PUS"]["importe"], 300)
+        self.assertEqual(rows["NC sin artículos"]["importe"], -50)
+        self.assertEqual(rows["ND sin artículos"]["importe"], 10)
         self.assertEqual(rows["Facturas sin artículos"]["importe"], 5)
-        self.assertEqual(rows["Descuentos / ajustes al pie"]["importe"], -105)
+        self.assertEqual(rows["Descuentos / ajustes al pie"]["importe"], -185)
         self.assertEqual(result["total_cantidad"], 25)
+        stock, header, without_stock = cursor.calls
+        self.assertIn("origin.id_pv IN (%s)", stock[0])
+        self.assertIn("origin.CodSucursal IN (%s)", stock[0])
+        self.assertIn("cc.id_pv IN (%s)", header[0])
+        self.assertIn("AND NOT EXISTS", without_stock[0])
+        self.assertEqual(without_stock[1][-2:], ["2026-10-01", "2026-11-01"])
 
-        stock, notes, header = cursor.calls
-        for sql, params in cursor.calls:
-            self.assertIn("cc.id_pv IN (%s)", sql)
-            self.assertIn("cc.CodSucursal IN (%s)", sql)
-            self.assertIn([2, 1], [params[index:index + 2]
-                                  for index in range(len(params) - 1)])
-        self.assertIn("st.visualiza_ensamble", stock[0])
-        self.assertIn("NOT EXISTS", notes[0])
-        self.assertIn("id_marca", notes[0])
-        self.assertIn("'NDA','NDB','NDC','NDE','NDM'", header[0])
-
-    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._has_id_marca", return_value=False)
-    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._table_exists", return_value=True)
-    def test_sin_id_marca_no_inventa_asignacion(self, _tables, _field):
+    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._table_exists", return_value=False)
+    def test_tablas_faltantes_no_devuelven_datos_inventados(self, _tables):
         cursor = SalesCursor()
         result = list_ventas_marca_conciliada(cursor, self.filters())
         self.assertFalse(result["disponible"])
-        self.assertEqual(result["motivo"], "campo_id_marca_faltante")
         self.assertEqual(cursor.calls, [])
 
-    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._period_rows")
-    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._has_id_marca", return_value=True)
     @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._table_exists", return_value=True)
-    def test_marca_solo_del_periodo_anterior_muestra_importes_actuales_cero(
-            self, _tables, _field, period_rows):
+    def test_agrupaciones_productos_comparten_conciliacion(self, _tables):
+        expected = {
+            "articulo": "GROUP BY a.IDArt",
+            "rubro": "GROUP BY a.CodigoRubro",
+            "subrubro": "GROUP BY a.IDSubRubro",
+            "categoria": "GROUP BY r.id_categoria",
+            "proveedor": "GROUP BY a.CodigoProveedor",
+        }
+        for dimension, sql_fragment in expected.items():
+            with self.subTest(dimension=dimension):
+                cursor = SalesCursor()
+                result = list_ventas_marca_conciliada(cursor, self.filters(),
+                                                       dimension=dimension)
+                self.assertEqual(result["dimension"], dimension)
+                self.assertEqual(result["total_importe"], 1080)
+                self.assertEqual(result["conciliacion"]["subtotal_articulos"], 1300)
+                self.assertIn(sql_fragment, cursor.calls[0][0])
+
+    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._period_rows")
+    @patch("reports.services.executive_dashboard.ventas_marca_conciliacion._table_exists", return_value=True)
+    def test_marca_solo_del_periodo_anterior_muestra_actual_cero(self, _tables, period_rows):
         current = {"filas": [{"tipo_fila": "marca", "id_marca": 1,
                               "etiqueta": "PUM", "importe": 100, "cantidad": 2}], "kpi": 100}
         previous = {"filas": [{"tipo_fila": "marca", "id_marca": 2,
-                               "etiqueta": "PUS", "importe": 50, "neto": 60,
-                               "nc": 10, "nd": 0, "cantidad": 3}], "kpi": 50}
+                               "etiqueta": "PUS", "importe": 50, "neto": 50,
+                               "cantidad": 3}], "kpi": 50}
         period_rows.side_effect = [current, previous]
-
         result = list_ventas_marca_conciliada(SalesCursor(), self.filters(), compare=True)
         old_brand = next(row for row in result["filas"] if row["id_marca"] == 2)
         self.assertEqual(old_brand["importe"], 0)
         self.assertEqual(old_brand["anterior"], 50)
-        self.assertEqual(old_brand["neto"], 0)
-        self.assertEqual(old_brand["nc"], 0)
         self.assertEqual(old_brand["cantidad"], 0)
-        self.assertEqual(result["total_cantidad"], 2)

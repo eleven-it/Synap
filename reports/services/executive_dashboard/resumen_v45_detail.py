@@ -21,7 +21,8 @@ GLOBAL_KEYS = frozenset({
     "vencimiento_cobrar", "vencimiento_pagar",
     "efectivo_actual", "tarjetas_actual", "cheques_actual", "bancos_actual",
 })
-RANKING_DIMENSIONS = frozenset({"entidad", "vendedor", "marca"})
+PRODUCT_DIMENSIONS = frozenset({"marca", "articulo", "rubro", "subrubro", "categoria", "proveedor"})
+RANKING_DIMENSIONS = frozenset({"entidad", "vendedor"}) | PRODUCT_DIMENSIONS
 
 
 def _source(filters: DashboardFilters, key: str, gross: bool, *, has_rv: bool = False):
@@ -267,16 +268,17 @@ def list_resumen_v45_ranking(cursor, filters: DashboardFilters, *, key: str,
     """Ranking y comparación de períodos para la apertura visual de cada KPI."""
     if key not in RESUMEN_V45_DETAIL_KEYS or dimension not in RANKING_DIMENSIONS:
         raise ValueError("Indicador o agrupación inválida")
-    if dimension in {"vendedor", "marca"} and key != "ventas":
+    if dimension in {"vendedor"} | PRODUCT_DIMENSIONS and key != "ventas":
         raise ValueError("Agrupación no disponible para este indicador")
     if key in GLOBAL_KEYS and (filters.puntos_venta or filters.sucursales_filtro):
         return {"disponible": False, "motivo": "sin_alcance_territorial", "filas": []}
     if compare and key in GLOBAL_KEYS:
         return {"disponible": False, "motivo": "saldo_sin_periodo", "filas": []}
-    if key == "ventas" and dimension == "marca":
+    if key == "ventas" and dimension in PRODUCT_DIMENSIONS:
         from .ventas_marca_conciliacion import list_ventas_marca_conciliada
 
-        return list_ventas_marca_conciliada(cursor, filters, gross=gross, compare=compare)
+        return list_ventas_marca_conciliada(cursor, filters, gross=gross,
+                                             compare=compare, dimension=dimension)
 
     def grouped(period_filters):
         source, params, required, note = _ranking_source(
