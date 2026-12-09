@@ -99,12 +99,12 @@ def _stock_scope(filters: DashboardFilters) -> tuple[str, list[int]]:
     return (
         " AND EXISTS (SELECT 1 FROM cuentacliente origin "
         "WHERE origin.CodigoMovimiento = s.CodigoMovimiento "
-        f"AND origin.CodigoMovimiento <> 0 {cc_scope})",
+        f"AND origin.CodigoMovimiento <> 0 AND origin.Anulado='No' {cc_scope})",
         cc_params,
     )
 
 
-def _profit(cursor, filters: DashboardFilters, *, gross: bool) -> dict:
+def _profit(cursor, filters: DashboardFilters, *, gross: bool, venta_cabecera) -> dict:
     scope, scope_params = _stock_scope(filters)
     if gross:
         sales = (
@@ -126,7 +126,7 @@ def _profit(cursor, filters: DashboardFilters, *, gross: bool) -> dict:
           SUM(IF(s.TipoComp IN ('Venta','Venta TPV','ND Anul NC'),
                  ({cost}), -({cost})))
         FROM stock s
-        WHERE s.Fecha >= %s AND s.Fecha < %s AND s.Anulado = 'No'
+        WHERE s.Fecha >= %s AND s.Fecha < %s AND s.CodigoMovimiento<>0 AND s.Anulado = 'No'
           AND COALESCE(s.visualiza_ensamble,'No') = 'No'
           AND s.TipoComp IN ('Venta','Venta TPV','Devol - Cliente','ND Anul NC')
           {scope}
@@ -135,12 +135,19 @@ def _profit(cursor, filters: DashboardFilters, *, gross: bool) -> dict:
     )
     row = cursor.fetchone() or (0, 0)
     net, cost_total = (_as_float(v) for v in row)
-    profit = net - cost_total
+    from .conciliacion_ventas import conciliar_ventas
+
+    conciliacion = conciliar_ventas(
+        cursor, filters, gross=gross, venta_stock=net, venta_cabecera=venta_cabecera,
+    )
+    profit = float(venta_cabecera or 0) - cost_total
     return {
         "venta_base_rentabilidad": net,
+        "conciliacion_rentabilidad": conciliacion,
         "costo_ventas": cost_total,
         "rentabilidad": profit,
-        "margen_porcentaje": profit / net * 100 if abs(net) > 0.0001 else 0.0,
+        "margen_porcentaje": profit / float(venta_cabecera) * 100 if abs(float(venta_cabecera or 0)) > 0.0001 else 0.0,
+        "rentabilidad_porcentaje": profit / cost_total * 100 if abs(cost_total) > 0.0001 else 0.0,
     }
 
 
@@ -233,7 +240,7 @@ def _kpis(cursor, filters: DashboardFilters, *, gross: bool, include_profit: boo
         "margen_porcentaje": None,
     }
     if include_profit:
-        values.update(_profit(cursor, filters, gross=gross))
+        values.update(_profit(cursor, filters, gross=gross, venta_cabecera=sales["ventas_netas"]))
     money_keys = {
         "ventas_netas", "monto_presupuestos", "monto_pedidos", "monto_pendientes",
         "creditos_devoluciones", "notas_debito", "ticket_promedio", "rentabilidad",
@@ -249,6 +256,8 @@ def _kpis(cursor, filters: DashboardFilters, *, gross: bool, include_profit: boo
         values[key] = int(values[key])
     if values["margen_porcentaje"] is not None:
         values["margen_porcentaje"] = round(values["margen_porcentaje"], 2)
+    if values.get("rentabilidad_porcentaje") is not None:
+        values["rentabilidad_porcentaje"] = round(values["rentabilidad_porcentaje"], 2)
     return values
 
 
@@ -258,16 +267,23 @@ def fetch_comercial_ventas_v45(
 ) -> dict:
     """Calcula 16 KPI V45; comparación usa igual cantidad de días previos."""
     values = _kpis(cursor, filters, gross=gross, include_profit=include_profit)
+    conciliacion = values.pop("conciliacion_rentabilidad", None)
+    rentabilidad_porcentaje = values.pop("rentabilidad_porcentaje", None)
     payload = {
         "kpis": values,
         "incluye_impuestos": gross,
         "disponible": True,
         "meta": build_meta(filters, fuente="modCM_ComercialDatos.bas/V45"),
     }
+    if conciliacion is not None:
+        payload["conciliacion_rentabilidad"] = conciliacion
+        payload["rentabilidad_porcentaje"] = rentabilidad_porcentaje
     if compare_previous:
         days = (filters.fecha_fin - filters.fecha_inicio).days + 1
         previous = comparison_filters(filters)
         before = _kpis(cursor, previous, gross=gross, include_profit=include_profit)
+        before.pop("conciliacion_rentabilidad", None)
+        before.pop("rentabilidad_porcentaje", None)
         payload["comparacion"] = {
             "periodo": {"inicio": previous.fecha_inicio_str, "fin": previous.fecha_fin_str},
             "kpis": before,
@@ -341,7 +357,8 @@ def _detail_expression(kpi: str, *, gross: bool) -> tuple[str, str, str]:
 
 def list_comercial_v45_detail(
     cursor, filters: DashboardFilters, *, kpi: str, gross: bool = False,
-    allow_cost: bool = False, order: str = "fecha_desc",
+    allow_cost: bool = False, order: str = "fecha_desc", agrupacion: str = "renglon",
+    cantidad_modo: str = "unidad",
 ) -> dict:
     """Grilla buscable y paginada; conteo y monto salen de idéntico WHERE."""
     if kpi not in COMERCIAL_V45_DETAIL_KEYS:
@@ -349,7 +366,17 @@ def list_comercial_v45_detail(
     if kpi in _PROFIT_DOCS:
         if not allow_cost:
             raise PermissionError("Sin permiso para consultar costos.")
-        return _list_profit_detail(cursor, filters, kpi=kpi, gross=gross, order=order)
+        if agrupacion != "renglon":
+            from .rentabilidad_agrupada import list_rentabilidad_agrupada
+
+            result = list_rentabilidad_agrupada(
+                cursor, filters, dimension=agrupacion, gross=gross, order=order,
+                cantidad_modo=cantidad_modo,
+            )
+            result["kpi"] = kpi
+            return result
+        return _list_profit_detail(cursor, filters, kpi=kpi, gross=gross, order=order,
+                                   cantidad_modo=cantidad_modo)
 
     table, condition, amount = _detail_expression(kpi, gross=gross)
     scope, scope_params = _scope("d", filters)
@@ -403,7 +430,12 @@ def list_comercial_v45_detail(
     return result
 
 
-def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: bool, order: str) -> dict:
+def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: bool,
+                        order: str, cantidad_modo: str = "unidad") -> dict:
+    from .cantidad_fisica import cantidad_habilitada, expresion_cantidad, validar_modo
+
+    selector_habilitado = cantidad_habilitada(cursor)
+    validar_modo(cantidad_modo, selector_habilitado)
     scope, scope_params = _stock_scope(filters)
     if gross:
         sale = "COALESCE(s.PrecioNetoxR,0)+COALESCE(s.PrecioIVAxR,0)+COALESCE(s.ImpIB,0)+COALESCE(s.impuesto_interno_subtotal,0)"
@@ -415,7 +447,7 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
     net_expr = f"({sign})*({sale})"
     cost_expr = f"({sign})*({cost})"
     profit_expr = f"({net_expr})-({cost_expr})"
-    where = """s.Fecha >= %s AND s.Fecha < %s AND s.Anulado = 'No'
+    where = """s.Fecha >= %s AND s.Fecha < %s AND s.CodigoMovimiento<>0 AND s.Anulado = 'No'
         AND COALESCE(s.visualiza_ensamble,'No') = 'No'
         AND s.TipoComp IN ('Venta','Venta TPV','Devol - Cliente','ND Anul NC')"""
     params: list = _period(filters) + scope_params
@@ -424,11 +456,18 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
         pattern = "%" + filters.busqueda.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         where += " AND (COALESCE(a.NombreArticulo,'') LIKE %s OR COALESCE(s.CodigoArticulo,'') LIKE %s)"
         params.extend([pattern, pattern])
-    from_where = "FROM stock s LEFT JOIN articulo a ON a.IDArt = s.IDArt WHERE " + where
-    cursor.execute(
-        f"SELECT COUNT(*), COALESCE(SUM({profit_expr}),0) {from_where}", params,
+    from_where = (
+        "FROM stock s LEFT JOIN articulo a ON a.IDArt = s.IDArt " +
+        ("LEFT JOIN unidmed um ON um.id_unimed=a.id_unimed " if selector_habilitado else "") +
+        "WHERE " + where
     )
-    aggregate = cursor.fetchone() or (0, 0)
+    cursor.execute(
+        f"SELECT COUNT(*), COALESCE(SUM({profit_expr}),0), "
+        f"COALESCE(SUM({net_expr}),0), COALESCE(SUM({cost_expr}),0), "
+        f"COALESCE(SUM({expresion_cantidad(cantidad_modo, selector_habilitado, absoluta=False)}),0) "
+        f"{from_where}", params,
+    )
+    aggregate = cursor.fetchone() or (0, 0, 0, 0, 0)
     ordering = {
         "fecha_desc": "s.Fecha DESC, s.CodigoMovimiento DESC",
         "fecha_asc": "s.Fecha ASC, s.CodigoMovimiento ASC",
@@ -439,7 +478,8 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
     cursor.execute(
         f"""SELECT s.CodigoMovimiento, DATE_FORMAT(s.Fecha,'%%Y-%%m-%%d'),
             s.TipoComp, s.CodigoArticulo, COALESCE(a.NombreArticulo,''),
-            s.Cantidad, {net_expr} AS venta, {cost_expr} AS costo,
+            {expresion_cantidad(cantidad_modo, selector_habilitado, absoluta=False)} cantidad,
+            {net_expr} AS venta, {cost_expr} AS costo,
             {profit_expr} AS rentabilidad
             {from_where} ORDER BY {ordering} LIMIT %s OFFSET %s""",
         params + [filters.limit, filters.offset],
@@ -455,10 +495,23 @@ def _list_profit_detail(cursor, filters: DashboardFilters, *, kpi: str, gross: b
         for key in ("cantidad", "venta", "costo", "rentabilidad"):
             item[key] = round_money(item[key])
         rows.append(item)
+    total = _as_float(aggregate[1])
     result = build_paginated_response(
-        filters, rows, int(aggregate[0] or 0), _as_float(aggregate[1]),
-        notas_semanticas=["Venta, costo y rentabilidad por renglón de stock V45."],
+        filters, rows, int(aggregate[0] or 0), total,
+        notas_semanticas=["Los renglones muestran stock firmado; el total general concilia con cabeceras cuando no hay búsqueda de artículo."],
     )
+    if not filters.busqueda:
+        from .conciliacion_ventas import conciliar_ventas
+
+        cabecera = _sales(cursor, filters, gross=gross)["ventas_netas"]
+        result["conciliacion"] = conciliar_ventas(
+            cursor, filters, gross=gross, venta_stock=aggregate[2], venta_cabecera=cabecera,
+        )
+        result["total_monto"] = round_money(cabecera - _as_float(aggregate[3]))
+        result["subtotal_renglones"] = round_money(total)
     result["kpi"] = kpi
     result["orden"] = order
+    result["cantidad_modo"] = cantidad_modo
+    result["cantidad_selector_disponible"] = selector_habilitado
+    result["total_cantidad"] = round_money(aggregate[4])
     return result

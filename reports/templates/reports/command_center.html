@@ -15,6 +15,18 @@
     50% { transform: translateX(200%); width: 55%; }
   }
   .cc-shell { overflow-x: clip; }
+  .cc-ranking-table th, .cc-ranking-table td { overflow: hidden; text-overflow: ellipsis; }
+  .cc-ranking-table th { text-align: right; white-space: normal; line-height: 1.2; }
+  .cc-ranking-table td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cc-ranking-table.is-ranking th:first-child { width: 3rem; }
+  .cc-ranking-table.is-ranking th:nth-child(2) { width: 29%; }
+  .cc-ranking-table.is-ranking th:nth-child(2), .cc-ranking-table.is-ranking td:nth-child(2),
+  .cc-ranking-table.is-compare th:first-child, .cc-ranking-table.is-compare td:first-child { text-align: left; }
+  .cc-ranking-table.is-compare th:first-child { width: 22%; }
+  .cc-ranking-table.is-compare.has-physical th:first-child { width: 17%; }
+  .cc-ranking-table.is-compare td:first-child { white-space: normal; overflow-wrap: anywhere; }
+  @media (max-width: 1199px) { .cc-ranking-table.is-compare.has-physical { min-width: 1100px; } }
+  @media (max-width: 800px) { .cc-ranking-table.is-compare:not(.has-physical) { min-width: 760px; } }
   .cc-hero {
     position: relative;
     overflow: visible !important;
@@ -442,13 +454,31 @@
     <div id="cc-v45-detail-controls" class="hidden shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900 sm:px-4">
       <label class="sr-only" for="cc-v45-search">Buscar comprobante, cliente o artículo</label>
       <input id="cc-v45-search" type="search" maxlength="120" placeholder="Buscar en el detalle…" class="min-h-10 min-w-[12rem] flex-1 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white" />
+      <label class="sr-only" for="cc-comercial-vista">Vista de ventas</label>
+      <select id="cc-comercial-vista" class="hidden min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white">
+        <option value="ventas_netas">Comprobantes</option><option value="ventas_extendidas">Ventas extendidas</option>
+      </select>
+      <label class="sr-only" for="cc-rentabilidad-grupo">Agrupar rentabilidad</label>
+      <select id="cc-rentabilidad-grupo" class="hidden min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white">
+        <option value="renglon">Renglones</option><option value="marca">Marca</option>
+        <option value="articulo">Artículo</option><option value="rubro">Rubro</option>
+        <option value="subrubro">Subrubro</option><option value="categoria">Categoría</option>
+        <option value="proveedor">Proveedor habitual</option>
+      </select>
+      <label class="sr-only" for="cc-cantidad-modo">Cantidad física</label>
+      <select id="cc-cantidad-modo" class="hidden min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white">
+        <option value="unidad">Unidad</option><option value="peso">Unidad/Peso (kg)</option>
+      </select>
       <label class="sr-only" for="cc-v45-view">Vista del indicador</label>
       <select id="cc-v45-view" class="hidden min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white">
         <option value="ranking">Resumen y gráfico</option><option value="documentos">Documentos</option><option value="comparacion">Análisis por períodos</option>
       </select>
       <label class="sr-only" for="cc-v45-group">Ranking por</label>
       <select id="cc-v45-group" class="hidden min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white">
-        <option value="entidad">Cliente / entidad</option><option value="vendedor">Vendedor</option><option value="marca">Marca con NC/ND y ajustes</option>
+        <option value="entidad">Cliente / entidad</option><option value="vendedor">Vendedor</option>
+        <option value="marca">Marca</option><option value="articulo">Artículo</option>
+        <option value="rubro">Rubro</option><option value="subrubro">Subrubro</option>
+        <option value="categoria">Categoría</option><option value="proveedor">Proveedor habitual</option>
       </select>
       <label class="sr-only" for="cc-v45-chart-mode">Tipo de gráfico</label>
       <select id="cc-v45-chart-mode" class="hidden min-h-10 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white">
@@ -508,5 +538,5 @@
   import { initializeTagsFilter } from "{% static 'reports/js/tags_filter.mjs' %}?v=20260901b";
   window.initializeTagsFilter = initializeTagsFilter;
 </script>
-<script src="{% static 'reports/js/command_center.js' %}?v=20261013b" defer></script>
+<script src="{% static 'reports/js/command_center.js' %}?v=20261209a" defer></script>
 {% endblock %}
