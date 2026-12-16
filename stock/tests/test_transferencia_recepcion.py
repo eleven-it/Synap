@@ -95,7 +95,7 @@ class TransferenciaRecepcionTests(SimpleTestCase):
         with patch.object(svc.stock, "_validar_permisos_alta", return_value=None), patch.object(
             svc.stock, "get_depositos", return_value=[{"CodDeposito": 1}, {"CodDeposito": 2}]
         ), patch.object(svc, "datos_presentacion_articulo", return_value=PRESENTACION), patch.object(
-            svc, "mysql_cursor", return_value=cursor_contexto(cursor)
+            svc, "mysql_cursor", side_effect=lambda *args, **kwargs: cursor_contexto(cursor)
         ), patch.object(svc, "asegurar_esquema"), patch.object(
             svc, "get_mysql_pool", return_value=PoolFalso(conn)
         ), patch.object(svc.stock, "alta_movimiento") as alta:
