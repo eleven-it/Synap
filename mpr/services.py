@@ -17216,7 +17216,8 @@ def _operario_tiene_excepcion_semana(
         if len(turnos) >= 2:
             return True
         for turno_item in turnos:
-            if turno_item.get("id_linea_override") or turno_item.get("lineas_apoyo"):
+            apoyos_activos = [a for a in (turno_item.get("lineas_apoyo") or []) if a.get("activo", True)]
+            if turno_item.get("id_linea_override") or apoyos_activos:
                 return True
     return False
 
@@ -18759,6 +18760,7 @@ def aprobar_parte_produccion(
     with get_connection(base) as conn:
         conn.autocommit(False)
         cursor = conn.cursor()
+        committed = False
         try:
             cursor.execute(
                 "SELECT estado, movimiento_fisico_ok FROM mpr_parte WHERE id_mpr_parte = %s FOR UPDATE",
@@ -18794,10 +18796,13 @@ def aprobar_parte_produccion(
                 )
             repo_pm.marcar_parte_aprobado(cursor, id_parte, id_sup)
             conn.commit()
+            committed = True
         finally:
-            # También libera los bloqueos en retornos tempranos.
+            # Libera los bloqueos en retornos tempranos y en errores, pero NUNCA después
+            # del commit: un fallo del rollback no puede convertir una aprobación hecha en error.
             try:
-                conn.rollback()
+                if not committed:
+                    conn.rollback()
             finally:
                 try:
                     cursor.close()
@@ -18805,6 +18810,36 @@ def aprobar_parte_produccion(
                     conn.autocommit(True)
 
     return True, [], cab["id_parte"]
+
+
+def reasignar_ajuste_historico_sin_linea(base_empresa, id_ajuste, id_mpr_linea, id_usuario):
+    """Supervisor asigna línea a un ajuste histórico NULL que bloquea el control de calidad.
+
+    No infiere nada: la línea la elige una persona. Se rechaza si el turno del parte ya
+    tiene control de calidad (cambiaría una entrada de un CC confirmado).
+    """
+    from django.core.exceptions import ValidationError
+    from mpr.db import mysql_cursor
+    from mpr.repositories.parte import reasignar_ajuste_sin_linea
+
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            """SELECT p.fecha_produccion, p.id_mpr_turno FROM mpr_parte_ajuste a
+               JOIN mpr_parte p ON p.id_mpr_parte = a.id_mpr_parte WHERE a.id_mpr_parte_ajuste = %s""",
+            [int(id_ajuste)],
+        )
+        parte = cursor.fetchone()
+    if not parte:
+        raise ValidationError("Ajuste no encontrado.")
+    errores_cc = _validar_turnos_parte_sin_control_calidad(
+        base_empresa, parte["fecha_produccion"], [parte["id_mpr_turno"]]
+    )
+    if errores_cc:
+        raise ValidationError(" ".join(errores_cc))
+    try:
+        return reasignar_ajuste_sin_linea(base_empresa, id_ajuste, id_mpr_linea, id_usuario)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 def agregar_ajuste_parte(
