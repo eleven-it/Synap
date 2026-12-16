@@ -11,6 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 ENVIRONMENT = config('ENVIRONMENT', default='production')
 DEBUG = config('DEBUG', default=False, cast=bool)
+SYNAP_LOCAL_HTTP = config('SYNAP_LOCAL_HTTP', default=False, cast=bool)
 
 # Base Directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -23,6 +24,17 @@ if ENVIRONMENT.strip().lower() in ('production', 'produccion') and not str(_SECR
         'SECRET_KEY es obligatorio cuando ENVIRONMENT es production o produccion.'
     )
 ALLOWED_HOSTS = list(config('ALLOWED_HOSTS', default='127.0.0.1,localhost,testserver,synap.administranet.com.ar', cast=Csv()))
+if SYNAP_LOCAL_HTTP:
+    # Instalaciones locales sin proxy TLS. Evitar que este modo exponga el login por una IP o dominio.
+    _local_hosts = {'localhost', '127.0.0.1', 'testserver'}
+    if config('SYNAP_BIND_ADDRESS', default='') != '127.0.0.1':
+        raise ImproperlyConfigured(
+            'SYNAP_LOCAL_HTTP requiere SYNAP_BIND_ADDRESS=127.0.0.1.'
+        )
+    if any(host not in _local_hosts for host in ALLOWED_HOSTS):
+        raise ImproperlyConfigured(
+            'SYNAP_LOCAL_HTTP requiere ALLOWED_HOSTS limitado a localhost,127.0.0.1.'
+        )
 # host.docker.internal: útil para clientes en Docker que llaman a Synap en el host (integraciones locales).
 if 'host.docker.internal' not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append('host.docker.internal')
@@ -326,20 +338,20 @@ if _site_url.startswith('https://') and _site_url not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(_site_url)
 
 if ENVIRONMENT.strip().lower() in ('production', 'produccion'):
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_SECURE = not SYNAP_LOCAL_HTTP
+    CSRF_COOKIE_SECURE = not SYNAP_LOCAL_HTTP
 
 # CSRF_COOKIE_HTTPONLY=False permite leer csrftoken desde JS (login SPA). Mitigar XSS en el resto de la UI.
 SESSION_COOKIE_HTTPONLY = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # Configuración HTTPS
-SECURE_SSL_REDIRECT = not DEBUG
+SECURE_SSL_REDIRECT = not DEBUG and not SYNAP_LOCAL_HTTP
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_REDIRECT_EXEMPT = [r'^static/', r'^media/']
-SECURE_HSTS_SECONDS = 31536000
-SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-SECURE_HSTS_PRELOAD = True
+SECURE_HSTS_SECONDS = 0 if SYNAP_LOCAL_HTTP else 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not SYNAP_LOCAL_HTTP
+SECURE_HSTS_PRELOAD = not SYNAP_LOCAL_HTTP
 
 # Configuración de mensajes
 MESSAGE_STORAGE = 'django.contrib.messages.storage.session.SessionStorage'
@@ -589,3 +601,4 @@ BACKUP_SCHEDULED_BASE_MYSQL = config('BACKUP_SCHEDULED_BASE_MYSQL', default='')
 # CELERY_TASK_SERIALIZER = "json"
 # CELERY_RESULT_SERIALIZER = "json"
 # CELERY_TIMEZONE = "UTC"
+

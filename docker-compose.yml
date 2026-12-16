@@ -12,7 +12,7 @@ services:
       - default
       - synap_net
     ports:
-      - "8000:8000"
+      - "${SYNAP_BIND_ADDRESS:-0.0.0.0}:8000:8000"
     volumes:
       - .:/app
       - static_volume:/app/staticfiles
@@ -37,7 +37,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)\" || exit 1",
+          "python -c \"import http.client; c=http.client.HTTPConnection('127.0.0.1',8000,timeout=5); c.request('GET','/'); r=c.getresponse(); assert 200 <= r.status < 400, r.status\" || exit 1",
         ]
       interval: 30s
       timeout: 10s
@@ -125,3 +125,4 @@ networks:
   # En producción no se levanta MySQL local; DB_HOST apunta al servidor productivo.
   synap_net:
     name: synap_net
+
