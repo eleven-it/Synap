@@ -67,6 +67,7 @@ APPS_MENU = [
                 "seccion": _("Movimientos"),
                 "items": [
                     {"label": _("Ingreso Mov. Stock"), "url": "stock:alta_movimiento", "icon": "add_circle", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_ingreso"},
+                    {"label": _("Transferencias por recibir"), "url": "stock:transferencias_pendientes", "icon": "inventory", "permission": "stock.transferencia.recibir", "menu_item_id": "stock_transferencias_recepcion"},
                     {"label": _("Remito de Compra"), "url": "compras:remito_compra_form", "icon": "receipt", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_remito_compra"},
                     {"label": _("Remito de Venta"), "url": "stock:alta_movimiento", "icon": "receipt_long", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_remito_venta"},
                     {"label": _("Pedido interno a depósito / compras"), "url": "stock:pedido_interno_lista", "icon": "swap_horiz", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_pedido_interno"},
@@ -1967,4 +1968,3 @@ def get_user_empresa(request):
     Alias de get_empresa_actual para mantener compatibilidad con código existente
     """
     return get_empresa_actual(request)
-

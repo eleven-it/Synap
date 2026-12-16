@@ -1,0 +1,37 @@
+{% extends "base_app.html" %}
+{% block title %}Transferencias por recibir | Synap{% endblock %}
+{% block content %}
+<main class="mx-auto max-w-7xl px-4 py-6 text-slate-900 dark:text-slate-100">
+  <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <p class="text-sm text-slate-500 dark:text-slate-400">Stock</p>
+      <h1 class="text-2xl font-bold">Transferencias por recibir</h1>
+      <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">El stock no cambia hasta que el depósito receptor valida las cantidades.</p>
+    </div>
+    <a href="{% url 'stock:alta_movimiento' %}" class="rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-700 dark:text-blue-300">Nueva transferencia</a>
+  </div>
+  {% for message in messages %}<p class="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">{{ message }}</p>{% endfor %}
+  <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+    <table class="min-w-[850px] w-full text-left text-sm">
+      <thead class="bg-slate-100 text-xs uppercase text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+        <tr><th class="p-3">Transferencia</th><th class="p-3">Enviada</th><th class="p-3">Origen</th><th class="p-3">Destino</th><th class="p-3">Usuario que envió</th><th class="p-3">Estado</th><th class="p-3">Recepción</th><th class="p-3">Movimiento</th><th class="p-3">Acción</th></tr>
+      </thead>
+      <tbody>
+        {% for t in transferencias %}
+        <tr class="border-t border-slate-200 dark:border-slate-700">
+          <td class="p-3 font-semibold">#{{ t.id }}</td>
+          <td class="p-3">{{ t.fecha_creacion|date:"d/m/Y H:i" }}</td>
+          <td class="p-3">{{ t.deposito_origen }}</td>
+          <td class="p-3">{{ t.deposito_destino }}</td>
+          <td class="p-3">{{ t.usuario_envio }}</td>
+          <td class="p-3">{{ t.estado }}</td>
+          <td class="p-3">{{ t.usuario_recepcion|default:"—" }}</td>
+          <td class="p-3">{{ t.nro_comprobante|default:"—" }}</td>
+          <td class="p-3"><a class="font-semibold text-blue-700 underline dark:text-blue-300" href="{% url 'stock:transferencia_recepcion' t.id %}">{% if t.estado == 'Pendiente' %}Ver / recibir{% else %}Ver constancia{% endif %}</a></td>
+        </tr>
+        {% empty %}<tr><td colspan="9" class="p-8 text-center text-slate-500">No hay transferencias visibles para este usuario.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</main>
+{% endblock %}

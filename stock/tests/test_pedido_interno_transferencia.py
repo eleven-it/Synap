@@ -40,6 +40,8 @@ class CursorPedi:
             return ("0001-00000001", 2, 1)
         if "SELECT EXISTS" in self._last:
             return (0,)
+        if "SELECT id_stock FROM stockp" in self._last:
+            return (101,)
         if "SELECT COUNT(*) FROM stockp" in self._last:
             return (0,)
         return None

@@ -5,6 +5,8 @@ import json
 from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.http import FileResponse, Http404, HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.contrib.auth.decorators import login_required
 
 from core.decorators import tiene_permiso
 
@@ -40,8 +42,83 @@ def alta_movimiento_view(request):
         return redirect("core:dashboard")
     context = {
         "base_empresa": base_empresa,
+        "puede_transferencia_directa": _permiso_usuario(request.user, "stock.transferencia.directa"),
     }
     return render(request, "stock/alta_movimiento.html", context)
+
+
+def _permiso_usuario(user, codigo):
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if (hasattr(user, "is_admin") and user.is_admin()) or str(
+        getattr(user, "cod_usuario", "") or ""
+    ).strip().lower() == "supervisor":
+        return True
+    return bool(hasattr(user, "tiene_permiso") and user.tiene_permiso(codigo))
+
+
+@login_required
+def transferencias_pendientes_view(request):
+    """Pendientes y recepciones visibles para el remitente o el depósito asignado."""
+    if not (_permiso_usuario(request.user, "stock.crear_movimiento") or
+            _permiso_usuario(request.user, "stock.transferencia.recibir")):
+        raise PermissionDenied
+    from stock.services.transferencia_recepcion import listar_transferencias
+    sesion = request.session.get("user") or {}
+    base = sesion.get("base_empresa")
+    if not base:
+        return redirect("core:dashboard")
+    try:
+        transferencias = listar_transferencias(
+            base, sesion.get("id_puesto"), int(sesion.get("id_usuario")),
+            puede_recibir=_permiso_usuario(request.user, "stock.transferencia.recibir"),
+        )
+    except Exception:
+        messages.error(request, "No se pudieron consultar las transferencias.")
+        transferencias = []
+    return render(request, "stock/transferencias_pendientes.html", {
+        "transferencias": transferencias,
+    })
+
+
+@login_required
+def transferencia_recepcion_view(request, id_transferencia):
+    if not (_permiso_usuario(request.user, "stock.crear_movimiento") or
+            _permiso_usuario(request.user, "stock.transferencia.recibir")):
+        raise PermissionDenied
+    from stock.services.transferencia_recepcion import obtener_transferencia, recibir_transferencia
+    sesion = request.session.get("user") or {}
+    base = sesion.get("base_empresa")
+    if not base:
+        return redirect("core:dashboard")
+    id_usuario = int(sesion.get("id_usuario"))
+    id_puesto = sesion.get("id_puesto")
+    puede_recibir = _permiso_usuario(request.user, "stock.transferencia.recibir")
+    transferencia = obtener_transferencia(
+        base, id_transferencia, id_usuario, id_puesto, puede_recibir=puede_recibir,
+    )
+    if not transferencia:
+        raise Http404("Transferencia no encontrada")
+    if request.method == "POST":
+        if not transferencia["puede_recibir"] or transferencia["estado"] != "Pendiente":
+            raise PermissionDenied
+        cantidades = [{
+            "orden": linea["Orden"],
+            "cantidad": request.POST.get(f"cantidad_{linea['Orden']}"),
+            "tipo_unidad": request.POST.get(f"tipo_unidad_{linea['Orden']}"),
+        } for linea in transferencia["renglones"]]
+        ok, resultado = recibir_transferencia(
+            base, id_transferencia, id_usuario, id_puesto,
+            getattr(request.user, "cod_usuario", "") or str(request.user),
+            cantidades, request.POST.get("observaciones") or "",
+        )
+        if ok:
+            messages.success(request, "Recepción validada. Las diferencias y el usuario quedaron registrados.")
+            return redirect("stock:transferencia_recepcion", id_transferencia=id_transferencia)
+        messages.error(request, resultado.get("error") or "No se pudo registrar la recepción.")
+    return render(request, "stock/transferencia_recepcion.html", {
+        "transferencia": transferencia,
+    })
 
 
 @tiene_permiso("stock.crear_movimiento")

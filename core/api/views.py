@@ -644,6 +644,32 @@ def movimiento_stock_alta_api(request):
     if not renglones:
         return JsonResponse({'error': 'Debe enviar al menos un renglón en renglones.'}, status=400)
 
+    modo = None
+    if str(cabecera.get('motivo_movimiento') or '') == '6':
+        modo = str(data.get('modo_transferencia') or 'pendiente').strip().lower()
+        if modo not in ('pendiente', 'directa'):
+            return JsonResponse({'error': 'Modo de transferencia inválido.'}, status=400)
+        if modo == 'pendiente':
+            from stock.services.transferencia_recepcion import crear_pendiente
+            cabecera.setdefault('id_pv', session_user.get('id_punto_venta') or 1)
+            ok, resultado = crear_pendiente(
+                base_empresa, int(id_usuario), int(id_puesto) if id_puesto else None,
+                getattr(user, 'cod_usuario', '') or str(user), cabecera, renglones,
+            )
+            if not ok:
+                return JsonResponse(resultado, status=400)
+            return JsonResponse({
+                'ok': True, 'pendiente': True, 'id_transferencia': resultado['id'],
+                'mensaje': f"Transferencia #{resultado['id']} pendiente de recepción. El stock aún no cambió.",
+            })
+        permite_directa = (
+            (hasattr(user, 'is_admin') and user.is_admin()) or
+            str(getattr(user, 'cod_usuario', '') or '').strip().lower() == 'supervisor' or
+            (hasattr(user, 'tiene_permiso') and user.tiene_permiso('stock.transferencia.directa'))
+        )
+        if not permite_directa:
+            return JsonResponse({'error': 'Sin permiso para impactar transferencias directamente.'}, status=403)
+
     from core.services.administranet_stock import alta_movimiento
     ok, codigo_mov, nro_comp, mensaje, schema_errores = alta_movimiento(
         base_empresa=base_empresa,
@@ -651,6 +677,7 @@ def movimiento_stock_alta_api(request):
         id_puesto=int(id_puesto) if id_puesto else None,
         cabecera=cabecera,
         renglones=renglones,
+        permitir_transferencia_directa=modo == 'directa',
     )
     if not ok:
         payload = {'error': mensaje or 'Error al grabar el movimiento.'}
@@ -712,4 +739,4 @@ def support_conocimiento_api(request):
     ]
     docs_dir = Path(settings.BASE_DIR) / "docs"
     items.extend(build_conocimiento_items_from_docs(docs_dir))
-    return JsonResponse({'items': items}) 
+    return JsonResponse({'items': items})

@@ -4,6 +4,7 @@ Paridad con CargaMovStock/Visualiza: mismas tablas y formato.
 Sin modelos Django; usa core.mysql_pool y base_empresa de sesión.
 """
 import logging
+from contextlib import nullcontext
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 from MySQLdb.cursors import DictCursor
@@ -640,15 +641,18 @@ def _aplicar_entregas_pedi(cursor: Any, codigo_mov: int, cabecera: Dict[str, Any
         articulos[id_stockp] = id_art
     for id_stockp, cantidad in cantidades.items():
         cursor.execute(
+            """SELECT id_stock FROM stockp WHERE id_stock=%s AND CodigoMovimiento=%s
+                 AND IDArt=%s AND UPPER(COALESCE(Anulado,'No'))<>'SI' FOR UPDATE""",
+            [id_stockp, codigo_pedi, articulos[id_stockp]])
+        if not cursor.fetchone():
+            return f"El renglón {id_stockp} del PEDI ya no existe. Recargue el pedido."
+        cursor.execute(
             """UPDATE stockp SET
                  cantidad_entregada=LEAST(COALESCE(Cantidad,0),COALESCE(cantidad_entregada,0)+%s),
-                 cantidad_pendiente=COALESCE(cantidad_pendiente,0)-%s
+                 cantidad_pendiente=GREATEST(0,COALESCE(cantidad_pendiente,0)-%s)
                WHERE id_stock=%s AND CodigoMovimiento=%s AND IDArt=%s
-                 AND UPPER(COALESCE(Anulado,'No'))<>'SI'
-                 AND COALESCE(cantidad_pendiente,0)>=%s""",
-            [cantidad, cantidad, id_stockp, codigo_pedi, articulos[id_stockp], cantidad])
-        if cursor.rowcount != 1:
-            return f"El pendiente del renglón {id_stockp} cambió. Recargue el PEDI."
+                 AND UPPER(COALESCE(Anulado,'No'))<>'SI'""",
+            [cantidad, cantidad, id_stockp, codigo_pedi, articulos[id_stockp]])
     cursor.execute(
         """SELECT COUNT(*) FROM stockp WHERE CodigoMovimiento=%s
              AND UPPER(COALESCE(Anulado,'No'))<>'SI'
@@ -2329,6 +2333,11 @@ def alta_movimiento(
     id_puesto: Optional[int],
     cabecera: Dict[str, Any],
     renglones: List[Dict[str, Any]],
+    *,
+    permitir_transferencia_directa: bool = False,
+    conexion_externa: Any = None,
+    procesar_temporales: bool = True,
+    validar_permisos: bool = True,
 ) -> Tuple[bool, Optional[Decimal], Optional[str], Optional[str], Optional[List[Dict[str, Any]]]]:
     """
     Alta de movimiento en una sola transacción.
@@ -2340,9 +2349,13 @@ def alta_movimiento(
     if not renglones:
         return False, None, None, "Debe haber al menos un renglón.", None
 
-    err = _validar_permisos_alta(base_empresa, id_puesto, cabecera)
-    if err:
-        return False, None, None, err, None
+    if to_int_or_none(cabecera.get("motivo_movimiento")) == 6 and not permitir_transferencia_directa:
+        return False, None, None, "La transferencia debe esperar la validación del depósito receptor.", None
+
+    if validar_permisos:
+        err = _validar_permisos_alta(base_empresa, id_puesto, cabecera)
+        if err:
+            return False, None, None, err, None
 
     ok_esquema, esquema_errores = verificar_esquema_ingreso_movimiento(base_empresa)
     if not ok_esquema and esquema_errores:
@@ -2352,9 +2365,9 @@ def alta_movimiento(
         )
         return False, None, None, mensaje_natural, esquema_errores
 
-    pool = get_mysql_pool()
+    pool = get_mysql_pool() if conexion_externa is None else None
     try:
-        with pool.get_connection(base_empresa) as conn:
+        with (pool.get_connection(base_empresa) if pool else nullcontext(conexion_externa)) as conn:
             conn.autocommit(False)
             cursor = conn.cursor()
 
@@ -2431,7 +2444,7 @@ def alta_movimiento(
                         return False, None, None, f"Renglón {idx + 1}: {exc}", None
 
                 # Valida el número real de series, tomando serie del maestro y no del cliente.
-                err_series = _validar_series_renglones(cursor, id_usuario, renglones, deposito_origen)
+                err_series = _validar_series_renglones(cursor, id_usuario, renglones, deposito_origen) if procesar_temporales else None
                 if err_series:
                     conn.rollback()
                     return False, None, None, err_series, None
@@ -2922,6 +2935,9 @@ def alta_movimiento(
                 hay_seriados = any(
                     (str(r.get("serie_articulo") or "").strip() == "Si" for r in renglones)
                 )
+                if hay_seriados and not procesar_temporales:
+                    conn.rollback()
+                    return False, None, None, "Los artículos seriados requieren validación individual de series.", None
                 if hay_seriados:
                     es_entrada = (str(renglones[0].get("ES") or "E").strip().upper()) == "E"
                     err_guardar = _guardar_series_movimiento(
@@ -2939,20 +2955,22 @@ def alta_movimiento(
                         return False, None, None, f"Error al grabar series: {err_guardar}", None
 
                 # (5) Limpiar temporales del usuario (cuerpo y series)
-                cursor.execute(
-                    "DELETE FROM cuerpostock_mstock WHERE CodUsuario = %s AND COALESCE(visualiza, 'No') = 'No'",
-                    [id_usuario],
-                )
-                cursor.execute(
-                    "DELETE FROM serie_entrada_temp WHERE id_usuario = %s AND COALESCE(tipo_comprobante, '') = 'Mstock'",
-                    [id_usuario],
-                )
-                cursor.execute(
-                    "DELETE FROM serie_salida_temp WHERE id_usuario = %s AND COALESCE(tipo_comprobante, '') = 'Mstock'",
-                    [id_usuario],
-                )
+                if procesar_temporales:
+                    cursor.execute(
+                        "DELETE FROM cuerpostock_mstock WHERE CodUsuario = %s AND COALESCE(visualiza, 'No') = 'No'",
+                        [id_usuario],
+                    )
+                    cursor.execute(
+                        "DELETE FROM serie_entrada_temp WHERE id_usuario = %s AND COALESCE(tipo_comprobante, '') = 'Mstock'",
+                        [id_usuario],
+                    )
+                    cursor.execute(
+                        "DELETE FROM serie_salida_temp WHERE id_usuario = %s AND COALESCE(tipo_comprobante, '') = 'Mstock'",
+                        [id_usuario],
+                    )
 
-                conn.commit()
+                if conexion_externa is None:
+                    conn.commit()
                 return True, codigo_mov, nro_comprobante, None, None
 
             except Exception as e:
