@@ -1134,10 +1134,18 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
                 if not columna_existe(cursor, tbl_pl, col):
                     cursor.execute("ALTER TABLE `{}` ADD COLUMN {} {}".format(tpl, col, ddl))
                     _append_migration(applied, failed, True, f"{tbl_pl}.{col}")
-            # Backfill legacy: declarada/aprobada = cantidad
+            # Backfill legacy ÚNICO y acotado: solo renglones de partes APROBADOS cuya
+            # cantidad_declarada sigue en el DEFAULT 0 (todavía sin backfill).
+            # Los partes móviles/planilla en borrador o pendiente guardan cantidad = 0 y
+            # cantidad_aprobada = NULL con la declarada real en cantidad_declarada: el
+            # UPDATE sin filtro los ponía en 0 al re-ejecutar el proveedor.
+            tp_bf = (tbl_p or "mpr_parte").replace("`", "``")
             cursor.execute(
-                "UPDATE `{}` SET cantidad_declarada = cantidad, cantidad_aprobada = cantidad "
-                "WHERE cantidad_aprobada IS NULL".format(tpl)
+                "UPDATE `{pl}` pl INNER JOIN `{p}` p ON p.id_mpr_parte = pl.id_mpr_parte "
+                "SET pl.cantidad_declarada = pl.cantidad, pl.cantidad_aprobada = pl.cantidad "
+                "WHERE pl.cantidad_aprobada IS NULL "
+                "AND p.estado = 'aprobado' "
+                "AND pl.cantidad_declarada = 0".format(pl=tpl, p=tp_bf)
             )
             if cursor.rowcount:
                 _append_migration(
