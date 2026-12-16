@@ -1,5 +1,6 @@
 import os
 import sys
+from ipaddress import ip_address, ip_network
 
 # firebase_config.py
 # import firebase_admin
@@ -27,9 +28,16 @@ ALLOWED_HOSTS = list(config('ALLOWED_HOSTS', default='127.0.0.1,localhost,testse
 if SYNAP_LOCAL_HTTP:
     # Instalaciones locales sin proxy TLS. Evitar que este modo exponga el login por una IP o dominio.
     _local_hosts = {'localhost', '127.0.0.1', 'testserver'}
-    if config('SYNAP_BIND_ADDRESS', default='') != '127.0.0.1':
+    _bind_address = config('SYNAP_BIND_ADDRESS', default='')
+    _wsl_private_http = config('SYNAP_WSL_PRIVATE_HTTP', default=False, cast=bool)
+    try:
+        _wsl_private_ip = ip_address(_bind_address) in ip_network('172.16.0.0/12')
+    except ValueError:
+        _wsl_private_ip = False
+    if _bind_address != '127.0.0.1' and not (_wsl_private_http and _wsl_private_ip):
         raise ImproperlyConfigured(
-            'SYNAP_LOCAL_HTTP requiere SYNAP_BIND_ADDRESS=127.0.0.1.'
+            'SYNAP_LOCAL_HTTP requiere SYNAP_BIND_ADDRESS=127.0.0.1 '
+            'o una IP privada de WSL con SYNAP_WSL_PRIVATE_HTTP=True.'
         )
     if any(host not in _local_hosts for host in ALLOWED_HOSTS):
         raise ImproperlyConfigured(
