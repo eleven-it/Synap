@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -76,6 +77,81 @@ def cursor_contexto(cursor):
 
 
 class TransferenciaRecepcionTests(SimpleTestCase):
+    def test_busqueda_transferencias_filtra_antes_del_limite_y_muestra_depositos(self):
+        class CursorLista:
+            def execute(self, sql, params):
+                self.sql = sql
+                self.params = params
+
+            def fetchall(self):
+                return [{
+                    "id": 12, "deposito_origen": 3, "deposito_destino": 4,
+                    "nombre_origen": "Central", "nombre_destino": "Sucursal Norte",
+                }]
+
+        cursor = CursorLista()
+        with patch.object(svc, "asegurar_esquema"), patch.object(
+            svc, "_depositos_recepcion_permitidos", return_value={4}
+        ), patch.object(
+            svc, "mysql_cursor", return_value=cursor_contexto(cursor)
+        ):
+            resultado = svc.listar_transferencias(
+                "db", 8, 5, puede_recibir=True,
+                filtros={"numero": "#12", "usuario": "Ana", "deposito": "Norte",
+                         "estado": "Pendiente", "desde": "2026-12-01", "hasta": "2026-12-17"},
+            )
+        self.assertEqual(resultado[0]["nombre_destino"], "Sucursal Norte")
+        self.assertIn("d_origen.NombreDeposito", cursor.sql)
+        self.assertIn("d_destino.NombreDeposito", cursor.sql)
+        self.assertIn("(t.id_usuario_envio = %s OR t.deposito_destino IN (%s))", cursor.sql)
+        self.assertLess(cursor.sql.index("t.id = %s"), cursor.sql.index("LIMIT 200"))
+        self.assertEqual(
+            cursor.params,
+            [5, 4, 12, "%Ana%", "%Ana%", "%Norte%", "%Norte%",
+             "Pendiente", date(2026, 12, 1), date(2026, 12, 18)],
+        )
+
+    def test_busqueda_sin_permiso_recepcion_consulta_solo_envios_propios(self):
+        class CursorLista:
+            def execute(self, sql, params):
+                self.sql = sql
+                self.params = params
+
+            def fetchall(self):
+                return []
+
+        cursor = CursorLista()
+        with patch.object(svc, "asegurar_esquema"), patch.object(
+            svc, "_depositos_recepcion_permitidos"
+        ) as depositos, patch.object(
+            svc, "mysql_cursor", return_value=cursor_contexto(cursor)
+        ):
+            svc.listar_transferencias("db", 8, 5, puede_recibir=False)
+        depositos.assert_not_called()
+        self.assertIn("WHERE t.id_usuario_envio = %s", cursor.sql)
+        self.assertNotIn("t.deposito_destino IN", cursor.sql)
+        self.assertEqual(cursor.params, [5])
+
+    def test_busqueda_deposito_admite_codigo_de_origen_o_destino(self):
+        class CursorLista:
+            def execute(self, sql, params):
+                self.sql = sql
+                self.params = params
+
+            def fetchall(self):
+                return []
+
+        cursor = CursorLista()
+        with patch.object(svc, "asegurar_esquema"), patch.object(
+            svc, "mysql_cursor", return_value=cursor_contexto(cursor)
+        ):
+            svc.listar_transferencias(
+                "db", 8, 5, puede_recibir=False, filtros={"deposito": "4"},
+            )
+        self.assertIn("t.deposito_origen = %s", cursor.sql)
+        self.assertIn("t.deposito_destino = %s", cursor.sql)
+        self.assertEqual(cursor.params, [5, "%4%", "%4%", 4, 4])
+
     def test_saldos_recepcion_lee_ambos_depositos_y_deja_cero_si_falta_fila(self):
         class CursorSaldos:
             def execute(self, sql, params):

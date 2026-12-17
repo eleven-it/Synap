@@ -68,16 +68,24 @@ def transferencias_pendientes_view(request):
     base = sesion.get("base_empresa")
     if not base:
         return redirect("core:dashboard")
+    filtros = {
+        clave: (request.GET.get(clave) or "").strip()[:120]
+        for clave in ("numero", "usuario", "deposito", "estado", "desde", "hasta")
+    }
     try:
         transferencias = listar_transferencias(
             base, sesion.get("id_puesto"), int(sesion.get("id_usuario")),
             puede_recibir=_permiso_usuario(request.user, "stock.transferencia.recibir"),
+            filtros=filtros,
         )
     except Exception:
         messages.error(request, "No se pudieron consultar las transferencias.")
         transferencias = []
     return render(request, "stock/transferencias_pendientes.html", {
         "transferencias": transferencias,
+        "filtros": filtros,
+        "hay_filtros": any(filtros.values()),
+        "puede_crear": _permiso_usuario(request.user, "stock.crear_movimiento"),
     })
 
 

@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -65,16 +66,20 @@ def _numero(valor: Any, *, permite_cero: bool = False) -> Decimal:
 
 def _puede_recibir(base_empresa: str, id_puesto: Optional[int], destino: int) -> bool:
     """El permiso Synap se complementa con el depósito asignado al puesto."""
+    return destino in _depositos_recepcion_permitidos(base_empresa, id_puesto)
+
+
+def _depositos_recepcion_permitidos(base_empresa: str, id_puesto: Optional[int]) -> set[int]:
     if not id_puesto:
-        return False
+        return set()
     permisos = stock._get_permisos_puesto(base_empresa, id_puesto)
     if (permisos.get("cambia_deposito") or "").strip() == "Si":
-        return destino in {int(d["CodDeposito"]) for d in stock.get_depositos(base_empresa, id_puesto)}
+        return {int(d["CodDeposito"]) for d in stock.get_depositos(base_empresa, id_puesto)}
     asignado = permisos.get("deposito_usr") or permisos.get("CodDeposito")
     try:
-        return int(asignado) == destino
+        return {int(asignado)}
     except (TypeError, ValueError):
-        return False
+        return set()
 
 
 def crear_pendiente(base_empresa: str, id_usuario: int, id_puesto: Optional[int],
@@ -216,19 +221,75 @@ def crear_pendiente(base_empresa: str, id_usuario: int, id_puesto: Optional[int]
 
 
 def listar_transferencias(base_empresa: str, id_puesto: Optional[int],
-                         id_usuario: int, *, puede_recibir: bool) -> List[Dict[str, Any]]:
+                         id_usuario: int, *, puede_recibir: bool,
+                         filtros: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """Busca las últimas 200 transferencias accesibles, aplicando filtros antes del límite."""
     asegurar_esquema(base_empresa)
+    filtros = filtros or {}
+    destinos = sorted(_depositos_recepcion_permitidos(base_empresa, id_puesto)) if puede_recibir else []
+    condiciones = []
+    params: List[Any] = [id_usuario]
+    if destinos:
+        placeholders = ",".join(["%s"] * len(destinos))
+        condiciones.append(f"(t.id_usuario_envio = %s OR t.deposito_destino IN ({placeholders}))")
+        params.extend(destinos)
+    else:
+        condiciones.append("t.id_usuario_envio = %s")
+
+    numero = str(filtros.get("numero") or "").strip().lstrip("#")
+    if numero:
+        if not numero.isascii() or not numero.isdigit() or len(numero) > 20:
+            return []
+        condiciones.append("t.id = %s")
+        params.append(int(numero))
+    usuario = str(filtros.get("usuario") or "").strip()[:120]
+    if usuario:
+        condiciones.append("(t.usuario_envio LIKE %s OR t.usuario_recepcion LIKE %s)")
+        params.extend([f"%{usuario}%", f"%{usuario}%"])
+    deposito = str(filtros.get("deposito") or "").strip()[:120]
+    if deposito:
+        partes = ["d_origen.NombreDeposito LIKE %s", "d_destino.NombreDeposito LIKE %s"]
+        params.extend([f"%{deposito}%", f"%{deposito}%"])
+        if deposito.isascii() and deposito.isdigit() and len(deposito) <= 20:
+            partes.extend(["t.deposito_origen = %s", "t.deposito_destino = %s"])
+            params.extend([int(deposito), int(deposito)])
+        condiciones.append("(" + " OR ".join(partes) + ")")
+    estado = str(filtros.get("estado") or "").strip()
+    if estado:
+        if estado not in ("Pendiente", "Recibida", "Sin entrega"):
+            return []
+        condiciones.append("t.estado = %s")
+        params.append(estado)
+    for clave, operador in (("desde", ">="), ("hasta", "<")):
+        valor = str(filtros.get(clave) or "").strip()
+        if valor:
+            try:
+                dia = date.fromisoformat(valor)
+            except ValueError:
+                return []
+            if clave == "hasta":
+                try:
+                    dia += timedelta(days=1)
+                except OverflowError:
+                    return []
+            condiciones.append(f"t.fecha_creacion {operador} %s")
+            params.append(dia)
+
+    where = " AND ".join(condiciones)
     with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
         cursor.execute(
-            """SELECT id,estado,fecha_creacion,fecha_recepcion,id_usuario_envio,
-                      usuario_envio,usuario_recepcion,deposito_origen,deposito_destino,
-                      codigo_movimiento,nro_comprobante
-               FROM synap_transferencia_pendiente
-               ORDER BY id DESC LIMIT 200"""
+            """SELECT t.id,t.estado,t.fecha_creacion,t.fecha_recepcion,t.id_usuario_envio,
+                      t.usuario_envio,t.usuario_recepcion,t.deposito_origen,t.deposito_destino,
+                      t.codigo_movimiento,t.nro_comprobante,
+                      COALESCE(NULLIF(TRIM(d_origen.NombreDeposito), ''), CONCAT('Depósito ', t.deposito_origen)) AS nombre_origen,
+                      COALESCE(NULLIF(TRIM(d_destino.NombreDeposito), ''), CONCAT('Depósito ', t.deposito_destino)) AS nombre_destino
+               FROM synap_transferencia_pendiente t
+               LEFT JOIN deposito d_origen ON d_origen.CodDeposito = t.deposito_origen
+               LEFT JOIN deposito d_destino ON d_destino.CodDeposito = t.deposito_destino
+               WHERE """ + where + " ORDER BY t.id DESC LIMIT 200",
+            params,
         )
-        rows = [dict(row) for row in cursor.fetchall()]
-    return [row for row in rows if row["id_usuario_envio"] == id_usuario or (
-        puede_recibir and _puede_recibir(base_empresa, id_puesto, int(row["deposito_destino"]))) ]
+        return [dict(row) for row in cursor.fetchall()]
 
 
 def obtener_transferencia(base_empresa: str, id_pendiente: int,
@@ -236,7 +297,16 @@ def obtener_transferencia(base_empresa: str, id_pendiente: int,
                          *, puede_recibir: bool) -> Optional[Dict[str, Any]]:
     asegurar_esquema(base_empresa)
     with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
-        cursor.execute("SELECT * FROM synap_transferencia_pendiente WHERE id=%s", [id_pendiente])
+        cursor.execute(
+            """SELECT t.*,
+                      COALESCE(NULLIF(TRIM(d_origen.NombreDeposito), ''), CONCAT('Depósito ', t.deposito_origen)) AS nombre_origen,
+                      COALESCE(NULLIF(TRIM(d_destino.NombreDeposito), ''), CONCAT('Depósito ', t.deposito_destino)) AS nombre_destino
+               FROM synap_transferencia_pendiente t
+               LEFT JOIN deposito d_origen ON d_origen.CodDeposito = t.deposito_origen
+               LEFT JOIN deposito d_destino ON d_destino.CodDeposito = t.deposito_destino
+               WHERE t.id=%s""",
+            [id_pendiente],
+        )
         row = cursor.fetchone()
     if not row:
         return None
