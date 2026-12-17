@@ -264,7 +264,7 @@ class ClasificacionOperarioServicioTests(SimpleTestCase):
             patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False),
             patch("mpr.repositories.clasificacion_borrador.listar_lineas_borrador_cc_consolidado", return_value=[]),
             patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={}),
-            patch("mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha", return_value={}),
+            patch("mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha", return_value={}),
         ]
         for p in self._patches:
             p.start()
@@ -275,18 +275,18 @@ class ClasificacionOperarioServicioTests(SimpleTestCase):
 
     @patch("mpr.services._fetch_descripciones_articulo", return_value={10: ("12A", "Pack")})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={10: {"Produccion": 100.0}})
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_grilla_filas_por_operario(self, mock_celdas, *_rest):
         from mpr.services import construir_grilla_clasificacion_produccion
 
         mock_celdas.return_value = {
-            (0, 10, 5, 1): {
+            (10, 5, 1, None): {
                 "cantidad": Decimal("48"),
                 "operario_nombre": "López",
                 "maquina_nombre": "—",
                 "turno_nombre": "Mañana",
             },
-            (0, 10, 6, 1): {
+            (10, 6, 1, None): {
                 "cantidad": Decimal("36"),
                 "operario_nombre": "García",
                 "maquina_nombre": "—",
@@ -303,15 +303,15 @@ class ClasificacionOperarioServicioTests(SimpleTestCase):
     @patch("mpr.services._fetch_descripciones_articulo", return_value={10: ("12A", "Pack")})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={10: {"Produccion": 0.0}})
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
-        return_value={(10, 5, 1): Decimal("48")},
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
+        return_value={(10, 5, 1, None): {"segunda": Decimal("48")}},
     )
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_grilla_ver_roster_muestra_completadas(self, mock_celdas, *_rest):
         from mpr.services import construir_grilla_clasificacion_produccion
 
         mock_celdas.return_value = {
-            (0, 10, 5, 1): {
+            (10, 5, 1, None): {
                 "cantidad": Decimal("48"),
                 "operario_nombre": "López",
                 "maquina_nombre": "—",
@@ -334,15 +334,15 @@ class ClasificacionOperarioServicioTests(SimpleTestCase):
     @patch("mpr.services._fetch_descripciones_articulo", return_value={10: ("12A", "Pack")})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={10: {"Produccion": 100.0}})
     @patch(
-        "mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha",
-        return_value={(10, 5, 1): Decimal("48")},
+        "mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha",
+        return_value={(10, 5, 1, None): {"segunda": Decimal("48")}},
     )
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_grilla_sin_bloqueo_si_clasificacion_completa(self, mock_celdas, *_rest):
         from mpr.services import construir_grilla_clasificacion_produccion
 
         mock_celdas.return_value = {
-            (0, 10, 5, 1): {
+            (10, 5, 1, None): {
                 "cantidad": Decimal("48"),
                 "operario_nombre": "López",
                 "maquina_nombre": "—",
@@ -360,7 +360,7 @@ class ClasificacionOperarioServicioTests(SimpleTestCase):
 
     @patch("mpr.services._fetch_descripciones_articulo", return_value={99: ("X", "Sin parte")})
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={99: {"Produccion": 12.0}})
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={})
     def test_grilla_huerfano_sin_operario(self, *_rest):
         from mpr.services import construir_grilla_clasificacion_produccion
 

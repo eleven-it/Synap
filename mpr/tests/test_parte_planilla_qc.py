@@ -376,6 +376,7 @@ class CrearOActualizarPartePlanillaTest(SimpleTestCase):
         from mpr.repositories.parte import crear_o_actualizar_parte_planilla
 
         cursor = mock_cursor_ctx.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [{"id_mpr_linea": None}]
         with patch(
             "mpr.repositories.parte.obtener_parte_planilla_directo_supervisor",
             return_value={
@@ -434,6 +435,7 @@ class CrearOActualizarPartePlanillaTest(SimpleTestCase):
         from mpr.repositories.parte import crear_o_actualizar_parte_planilla
 
         cursor = mock_cursor_ctx.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [{"id_mpr_linea": None}]
         with patch(
             "mpr.repositories.parte.obtener_parte_planilla_directo_supervisor",
             return_value={
@@ -488,6 +490,7 @@ class CrearOActualizarPartePlanillaTest(SimpleTestCase):
         from mpr.repositories.parte import crear_o_actualizar_parte_planilla
 
         cursor = mock_cursor_ctx.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [{"id_mpr_linea": None}]
         with patch(
             "mpr.repositories.parte.obtener_parte_planilla_directo_supervisor",
             return_value={
@@ -658,6 +661,13 @@ class RegistrarParteProduccionPlanillaTest(TestCase):
     """T7/T8: cupo multi-turno y multi-máquina."""
 
     def setUp(self):
+        for target, valor in (
+            ("mpr.repositories.maquina_linea.linea_vigente_de_maquina", 1),
+            ("mpr.services_operario.resolver_lineas_operario", [1, 3]),
+        ):
+            patcher_lineas = patch(target, return_value=valor)
+            patcher_lineas.start()
+            self.addCleanup(patcher_lineas.stop)
         patcher = patch("mpr.services._validar_planilla_sin_control_calidad", return_value=[])
         self._mock_validar_cc = patcher.start()
         self.addCleanup(patcher.stop)
@@ -1196,6 +1206,13 @@ class RegistrarParteProduccionViewPlanillaIntegrationTest(TestCase):
     """T15: integración vista POST planilla QC multi-turno."""
 
     def setUp(self):
+        for target, valor in (
+            ("mpr.repositories.maquina_linea.linea_vigente_de_maquina", 1),
+            ("mpr.services_operario.resolver_lineas_operario", [1, 3]),
+        ):
+            patcher_lineas = patch(target, return_value=valor)
+            patcher_lineas.start()
+            self.addCleanup(patcher_lineas.stop)
         self.factory = RequestFactory()
         self.user = _crear_usuario_planilla_qc()
         patcher_perm = patch("mpr.views._usuario_tiene_permiso_mpr", return_value=True)

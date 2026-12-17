@@ -907,6 +907,42 @@ def run_mpr_core_tables_mysql(conn) -> Dict[str, Any]:
                     "DDL MPR borrador CC consolidado (007_mpr_cc_borrador_consolidado.sql)",
                 )
 
+        # Atribución inmutable de producción y CC. No completar históricos por inferencia.
+        for tabla, campos in (
+            ("mpr_parte_linea", (("id_mpr_linea", "BIGINT NULL"),)),
+            ("mpr_parte_ajuste", (("id_mpr_linea", "BIGINT NULL"),)),
+            ("mpr_transicion_lote", (
+                ("id_mpr_linea", "BIGINT NULL"),
+                ("id_solicitud_cc", "CHAR(36) NULL"),
+            )),
+            ("mpr_cc_borrador_linea", (("id_mpr_linea", "BIGINT NOT NULL DEFAULT 0"),)),
+        ):
+            real = nombre_tabla_real(cursor, tabla)
+            if not real:
+                continue
+            segura = real.replace("`", "``")
+            for campo, ddl in campos:
+                if not columna_existe(cursor, real, campo):
+                    cursor.execute(f"ALTER TABLE `{segura}` ADD COLUMN {campo} {ddl}")
+                    _append_migration(applied, failed, True, f"{real}.{campo}")
+            if tabla == "mpr_transicion_lote" and not indice_existe(cursor, real, "idx_mpr_tl_solicitud_cc_art"):
+                cursor.execute(
+                    f"CREATE INDEX idx_mpr_tl_solicitud_cc_art ON `{segura}` (id_solicitud_cc, id_articulo)"
+                )
+            if tabla == "mpr_cc_borrador_linea":
+                anterior = "uk_mpr_cc_borrador_cons_linea"
+                nueva = "uk_mpr_cc_borrador_cons_art_op_turno_linea"
+                tiene_vieja = indice_existe(cursor, real, anterior)
+                tiene_nueva = indice_existe(cursor, real, nueva)
+                cambios = [f"DROP INDEX {anterior}"] if tiene_vieja else []
+                if not tiene_nueva:
+                    cambios.append(
+                        f"ADD UNIQUE INDEX {nueva} "
+                        "(id_mpr_cc_borrador, id_articulo, id_operario, id_mpr_turno, id_mpr_linea)"
+                    )
+                if cambios:
+                    cursor.execute(f"ALTER TABLE `{segura}` " + ", ".join(cambios))
+
         # Armado: fecha_realizado / estado / ítems de borrador (007)
         tbl_al = nombre_tabla_real(cursor, "mpr_armado_lote")
         if tbl_al:
@@ -983,6 +1019,37 @@ def run_mpr_core_tables_mysql(conn) -> Dict[str, Any]:
     }
 
 
+#: Estados de ``mpr_parte`` cuyos renglones completa el backfill legacy de cantidades.
+MPR_BACKFILL_CANTIDADES_ESTADOS: Tuple[str, ...] = ("aprobado",)
+
+
+def backfill_cantidades_parte_linea(cursor, tbl_pl: str, tbl_p: str) -> int:
+    """
+    Backfill legacy ÚNICO y acotado de ``cantidad_declarada`` / ``cantidad_aprobada``.
+
+    Solo completa renglones de partes APROBADOS cuya ``cantidad_declarada`` sigue en el
+    DEFAULT 0 y ``cantidad_aprobada`` en NULL (todavía sin backfill). Los partes móviles o de
+    planilla en borrador/pendiente guardan ``cantidad = 0`` y la cifra real solo en
+    ``cantidad_declarada``: el UPDATE anterior (sin filtro de estado) la pisaba con 0.
+
+    Es una función aparte para que ``manage.py mpr_migrar_multilinea`` pueda verificar su
+    comportamiento real (contra tablas TEMPORARY) antes de tocar producción.
+    Devuelve la cantidad de renglones modificados.
+    """
+    tpl = tbl_pl.replace("`", "``")
+    tp = tbl_p.replace("`", "``")
+    estados = ", ".join(["%s"] * len(MPR_BACKFILL_CANTIDADES_ESTADOS))
+    cursor.execute(
+        "UPDATE `{pl}` pl INNER JOIN `{p}` p ON p.id_mpr_parte = pl.id_mpr_parte "
+        "SET pl.cantidad_declarada = pl.cantidad, pl.cantidad_aprobada = pl.cantidad "
+        "WHERE pl.cantidad_aprobada IS NULL "
+        "AND p.estado IN ({estados}) "
+        "AND pl.cantidad_declarada = 0".format(pl=tpl, p=tp, estados=estados),
+        MPR_BACKFILL_CANTIDADES_ESTADOS,
+    )
+    return int(cursor.rowcount or 0)
+
+
 def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
     """
     Trazabilidad MPR por máquina/línea/operario.
@@ -998,6 +1065,7 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
 
     applied: List[str] = []
     failed: List[str] = []
+    backfill_rows = 0
     try:
         app_path = Path(apps.get_app_config("mpr").path)
     except LookupError:
@@ -1098,17 +1166,15 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
                 if not columna_existe(cursor, tbl_pl, col):
                     cursor.execute("ALTER TABLE `{}` ADD COLUMN {} {}".format(tpl, col, ddl))
                     _append_migration(applied, failed, True, f"{tbl_pl}.{col}")
-            # Backfill legacy: declarada/aprobada = cantidad
-            cursor.execute(
-                "UPDATE `{}` SET cantidad_declarada = cantidad, cantidad_aprobada = cantidad "
-                "WHERE cantidad_aprobada IS NULL".format(tpl)
-            )
-            if cursor.rowcount:
+            # Backfill legacy ÚNICO y acotado (ver backfill_cantidades_parte_linea).
+            n_bf = backfill_cantidades_parte_linea(cursor, tbl_pl, tbl_p or "mpr_parte")
+            backfill_rows += n_bf
+            if n_bf:
                 _append_migration(
                     applied,
                     failed,
                     True,
-                    f"{tbl_pl}: backfill declarada/aprobada en {cursor.rowcount} línea(s)",
+                    f"{tbl_pl}: backfill declarada/aprobada en {n_bf} línea(s)",
                 )
             # Unicidad incluye máquina (una fila por parte×artículo×operario×máquina)
             if indice_existe(cursor, tbl_pl, "uk_mpr_parte_linea") and not indice_existe(
@@ -1151,6 +1217,8 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
         "message": mensaje_final(applied, failed),
         "migrations_applied": applied,
         "migrations_failed": failed,
+        # Renglones tocados por backfill_cantidades_parte_linea (puede quedar comiteado por DDL posterior).
+        "backfill_rows": backfill_rows,
     }
 
 
@@ -1230,6 +1298,40 @@ def run_mpr_roster_multi_turno_mysql(conn) -> Dict[str, Any]:
 
     return {
         "success": len(failed) == 0,
+        "message": mensaje_final(applied, failed),
+        "migrations_applied": applied,
+        "migrations_failed": failed,
+    }
+
+
+
+def run_mpr_roster_lineas_apoyo_mysql(conn) -> Dict[str, Any]:
+    """Agrega el detalle de líneas de apoyo; no reescribe el roster."""
+    applied: List[str] = []
+    failed: List[str] = []
+    cursor = conn.cursor()
+    try:
+        prerequisites = ("mpr_roster_dia", "mpr_linea", "mpr_parte_linea")
+        missing = [table for table in prerequisites if not nombre_tabla_real(cursor, table)]
+        if missing:
+            raise ValueError("Faltan las tablas MPR: " + ", ".join(missing))
+        if not columna_existe(cursor, "mpr_parte_linea", "id_mpr_linea"):
+            raise ValueError("Aplicá primero MPR — tablas core (atribución de línea en el parte).")
+        sql_path = Path(__file__).resolve().parents[3] / "mpr" / "sql" / "008_mpr_roster_linea_apoyo.sql"
+        for stmt in _split_sql_statements(sql_path.read_text(encoding="utf-8")):
+            stmt = _sc_sql_strip_leading_comments(stmt)
+            if stmt:
+                cursor.execute(stmt)
+        conn.commit()
+        applied.append("mpr_roster_linea_apoyo")
+    except Exception as e:
+        conn.rollback()
+        logger.exception("run_mpr_roster_lineas_apoyo_mysql: %s", e)
+        failed.append(str(e))
+    finally:
+        cursor.close()
+    return {
+        "success": not failed,
         "message": mensaje_final(applied, failed),
         "migrations_applied": applied,
         "migrations_failed": failed,
@@ -3009,6 +3111,16 @@ PROVIDER_REGISTRY: List[Dict[str, Any]] = [
         ),
         "risk": "medio",
         "run": run_mpr_roster_multi_turno_mysql,
+    },
+    {
+        "id": "mpr_roster_lineas_apoyo",
+        "title": "MPR — líneas de apoyo por operario y turno",
+        "description": (
+            "Crea el detalle de líneas de apoyo sin alterar la principal ni el roster existente. "
+            "Requiere primero tablas core, máquina/línea y roster multi-turno."
+        ),
+        "risk": "bajo",
+        "run": run_mpr_roster_lineas_apoyo_mysql,
     },
     {
         "id": "mpr_drop_lista_produccion_legacy",
