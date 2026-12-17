@@ -76,6 +76,30 @@ def cursor_contexto(cursor):
 
 
 class TransferenciaRecepcionTests(SimpleTestCase):
+    def test_saldos_recepcion_lee_ambos_depositos_y_deja_cero_si_falta_fila(self):
+        class CursorSaldos:
+            def execute(self, sql, params):
+                self.sql = sql
+                self.params = params
+
+            def fetchall(self):
+                return [
+                    {"id_articulo": 10, "id_deposito": 3, "saldo": Decimal("24.5")},
+                    {"id_articulo": 10, "id_deposito": 4, "saldo": Decimal("7")},
+                    {"id_articulo": 11, "id_deposito": 3, "saldo": Decimal("8")},
+                ]
+
+        cursor = CursorSaldos()
+        with patch.object(svc, "mysql_cursor", return_value=cursor_contexto(cursor)):
+            saldos = svc._saldos_actuales_transferencia(
+                "db", [{"IDArt": 10}, {"IDArt": 11}, {"IDArt": 10}], 3, 4,
+            )
+        self.assertIn("FROM stock_deposito", cursor.sql)
+        self.assertEqual(cursor.params, [10, 11, 3, 4])
+        self.assertEqual(saldos[(10, 3)], Decimal("24.5"))
+        self.assertEqual(saldos[(10, 4)], Decimal("7"))
+        self.assertEqual(saldos.get((11, 4), Decimal(0)), Decimal(0))
+
     def test_no_impacta_dos_veces_una_transferencia_recibida(self):
         conn = ConexionFalsa(CursorFalso({"id": 47, "estado": "Recibida"}))
         with patch.object(svc, "asegurar_esquema"), patch.object(

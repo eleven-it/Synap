@@ -248,7 +248,41 @@ def obtener_transferencia(base_empresa: str, id_pendiente: int,
     row["cabecera"] = json.loads(row["cabecera_json"])
     row["renglones"] = json.loads(row["renglones_json"])
     row["recepcion"] = json.loads(row["recepcion_json"] or "[]")
+    if row["estado"] == "Pendiente":
+        saldos = _saldos_actuales_transferencia(
+            base_empresa, row["renglones"],
+            int(row["deposito_origen"]), int(row["deposito_destino"]),
+        )
+        for linea in row["renglones"]:
+            id_articulo = int(linea["IDArt"])
+            linea["stock_origen_actual"] = saldos.get((id_articulo, int(row["deposito_origen"])), Decimal(0))
+            linea["stock_destino_actual"] = saldos.get((id_articulo, int(row["deposito_destino"])), Decimal(0))
     return row
+
+
+def _saldos_actuales_transferencia(base_empresa: str, lineas: List[Dict[str, Any]],
+                                  origen: int, destino: int) -> Dict[Tuple[int, int], Decimal]:
+    """Consulta los saldos de ambos depósitos en una sola lectura por transferencia."""
+    ids_articulo = sorted({int(linea["IDArt"]) for linea in lineas})
+    if not ids_articulo:
+        return {}
+    placeholders = ",".join(["%s"] * len(ids_articulo))
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            f"SELECT id_articulo, id_deposito, COALESCE(saldo, 0) AS saldo "
+            f"FROM stock_deposito WHERE id_articulo IN ({placeholders}) "
+            "AND id_deposito IN (%s, %s) ORDER BY id_stock_deposito",
+            [*ids_articulo, origen, destino],
+        )
+        rows = cursor.fetchall()
+    saldos = {}
+    for row in rows:
+        # La validación del movimiento lee la primera fila del par artículo/depósito.
+        saldos.setdefault(
+            (int(row["id_articulo"]), int(row["id_deposito"])),
+            Decimal(str(row["saldo"])),
+        )
+    return saldos
 
 
 def recibir_transferencia(base_empresa: str, id_pendiente: int, id_usuario: int,
