@@ -252,6 +252,161 @@ def listar_ajustes_parte(base_empresa: str, id_mpr_parte: int) -> List[ParteAjus
         ]
 
 
+def cantidades_ajuste_por_linea(base_empresa, id_parte, id_articulo, id_operario):
+    """Separa cantidades del mismo operario/artículo según línea registrada."""
+    params = [id_parte, id_articulo, id_operario]
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            """SELECT id_mpr_linea, SUM(cantidad) AS total FROM mpr_parte_linea
+               WHERE id_mpr_parte = %s AND id_articulo = %s AND id_operario = %s
+               GROUP BY id_mpr_linea""", params,
+        )
+        base = {r["id_mpr_linea"]: to_decimal_or_none(r["total"]) or Decimal("0")
+                for r in cursor.fetchall() or []}
+        cursor.execute(
+            """SELECT id_mpr_linea, SUM(delta) AS total FROM mpr_parte_ajuste
+               WHERE id_mpr_parte = %s AND id_articulo = %s AND id_operario = %s
+               GROUP BY id_mpr_linea""", params,
+        )
+        for row in cursor.fetchall() or []:
+            lid = row["id_mpr_linea"]
+            if lid not in base:
+                if lid is None and len(base) == 1:
+                    lid = next(iter(base))
+                else:
+                    raise ValueError("Hay ajustes históricos sin atribución inequívoca. Revisá el parte.")
+            base[lid] += to_decimal_or_none(row["total"]) or Decimal("0")
+        return base
+
+
+def listar_ajustes_sin_linea_ambiguos(base_empresa, fecha_desde=None, fecha_hasta=None):
+    """Ajustes históricos con id_mpr_linea NULL que bloquean el control de calidad.
+
+    Son los NULL cuyo (parte, artículo, operario) tiene más de un grupo de línea en
+    mpr_parte_linea (NULL cuenta como un grupo): cantidades_ajuste_por_linea los rechaza.
+    Sirve de diagnóstico previo al despliegue y de cola de trabajo para reasignarlos.
+    """
+    filtros, params = [], []
+    if fecha_desde:
+        filtros.append("p.fecha_produccion >= %s"); params.append(fecha_desde)
+    if fecha_hasta:
+        filtros.append("p.fecha_produccion <= %s"); params.append(fecha_hasta)
+    extra = (" AND " + " AND ".join(filtros)) if filtros else ""
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            """SELECT a.id_mpr_parte_ajuste, a.id_mpr_parte, p.fecha_produccion, p.id_mpr_turno,
+                      a.id_articulo, a.id_operario, a.delta, a.motivo, a.registrado_en
+               FROM mpr_parte_ajuste a JOIN mpr_parte p ON p.id_mpr_parte = a.id_mpr_parte
+               WHERE a.id_mpr_linea IS NULL
+                 AND (SELECT COUNT(DISTINCT IFNULL(pl.id_mpr_linea, 0)) FROM mpr_parte_linea pl
+                      WHERE pl.id_mpr_parte = a.id_mpr_parte AND pl.id_articulo = a.id_articulo
+                        AND pl.id_operario = a.id_operario) > 1""" + extra + """
+               ORDER BY p.fecha_produccion, a.id_mpr_parte_ajuste""",
+            params,
+        )
+        return list(cursor.fetchall() or [])
+
+
+def reasignar_ajuste_sin_linea(base_empresa, id_mpr_parte_ajuste, id_mpr_linea, id_usuario):
+    """Asigna una línea a un ajuste histórico que la tiene NULL (única escritura permitida).
+
+    Reglas: el ajuste debe existir y tener id_mpr_linea NULL; la línea debe figurar en
+    mpr_parte_linea del mismo (parte, artículo, operario); y la cantidad efectiva de esa
+    línea no puede quedar negativa. Deja rastro en el motivo (VARCHAR(255)).
+    Raises ValueError (español) si no se cumple alguna regla.
+    """
+    linea = to_int_or_none(id_mpr_linea)
+    if linea is None or linea <= 0:
+        raise ValueError("Elegí una línea válida.")
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            """SELECT id_mpr_parte, id_articulo, id_operario, id_mpr_linea, delta, motivo
+               FROM mpr_parte_ajuste WHERE id_mpr_parte_ajuste = %s FOR UPDATE""",
+            [int(id_mpr_parte_ajuste)],
+        )
+        aj = cursor.fetchone()
+        if not aj:
+            raise ValueError("Ajuste no encontrado.")
+        if aj["id_mpr_linea"] is not None:
+            raise ValueError("El ajuste ya tiene línea asignada.")
+        k = [aj["id_mpr_parte"], aj["id_articulo"], aj["id_operario"]]
+        cursor.execute(
+            """SELECT COALESCE(SUM(cantidad), 0) AS total FROM mpr_parte_linea
+               WHERE id_mpr_parte = %s AND id_articulo = %s AND id_operario = %s AND id_mpr_linea = %s""",
+            k + [linea],
+        )
+        base_linea = to_decimal_or_none((cursor.fetchone() or {}).get("total")) or Decimal("0")
+        cursor.execute(
+            """SELECT COUNT(*) AS n FROM mpr_parte_linea
+               WHERE id_mpr_parte = %s AND id_articulo = %s AND id_operario = %s AND id_mpr_linea = %s""",
+            k + [linea],
+        )
+        if not int((cursor.fetchone() or {}).get("n") or 0):
+            raise ValueError("La línea elegida no figura en el parte para ese artículo y operario.")
+        cursor.execute(
+            """SELECT COALESCE(SUM(delta), 0) AS total FROM mpr_parte_ajuste
+               WHERE id_mpr_parte = %s AND id_articulo = %s AND id_operario = %s AND id_mpr_linea = %s""",
+            k + [linea],
+        )
+        ajustes_linea = to_decimal_or_none((cursor.fetchone() or {}).get("total")) or Decimal("0")
+        nuevo = base_linea + ajustes_linea + (to_decimal_or_none(aj["delta"]) or Decimal("0"))
+        if nuevo < 0:
+            raise ValueError(f"La reasignación dejaría la línea en negativo (resultado: {nuevo}).")
+        marca = f" [línea reasignada por usuario {int(id_usuario)}]"
+        motivo = (str_or_default(aj["motivo"], "-"))[: 255 - len(marca)] + marca
+        cursor.execute(
+            """UPDATE mpr_parte_ajuste SET id_mpr_linea = %s, motivo = %s
+               WHERE id_mpr_parte_ajuste = %s AND id_mpr_linea IS NULL""",
+            [linea, motivo, int(id_mpr_parte_ajuste)],
+        )
+        return cursor.rowcount == 1
+
+
+def opciones_linea_ajuste(base_empresa, id_parte, id_articulo, id_operario):
+    """Opciones del selector «Línea» de un ajuste: las líneas CON producción en el parte.
+
+    Fuente: mpr_parte_linea del parte para (artículo, operario), no el roster; el roster
+    puede haber cambiado y agregar_ajuste_parte exige una línea que figure en el parte.
+    Devuelve {"opciones": [{"id", "nombre", "cantidad_efectiva"}], "sin_linea": Decimal}.
+    "id" es None para renglones históricos sin línea registrada. "sin_linea" es la suma
+    de ajustes con id_mpr_linea NULL que no coinciden con ningún renglón (caso ambiguo).
+    """
+    params = [id_parte, id_articulo, id_operario]
+    with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+        cursor.execute(
+            """SELECT pl.id_mpr_linea, ln.nombre, SUM(pl.cantidad) AS total
+               FROM mpr_parte_linea pl LEFT JOIN mpr_linea ln ON ln.id_mpr_linea = pl.id_mpr_linea
+               WHERE pl.id_mpr_parte = %s AND pl.id_articulo = %s AND pl.id_operario = %s
+               GROUP BY pl.id_mpr_linea, ln.nombre ORDER BY pl.id_mpr_linea IS NULL, pl.id_mpr_linea""",
+            params,
+        )
+        por_linea = {}
+        for r in cursor.fetchall() or []:
+            lid = to_int_or_none(r["id_mpr_linea"])
+            por_linea[lid] = {
+                "id": lid,
+                "nombre": str_or_default(r.get("nombre"), "Sin línea registrada" if lid is None else "Línea %s" % lid),
+                "cantidad_efectiva": to_decimal_or_none(r["total"]) or Decimal("0"),
+            }
+        cursor.execute(
+            """SELECT id_mpr_linea, SUM(delta) AS total FROM mpr_parte_ajuste
+               WHERE id_mpr_parte = %s AND id_articulo = %s AND id_operario = %s
+               GROUP BY id_mpr_linea""",
+            params,
+        )
+        sin_linea = Decimal("0")
+        for r in cursor.fetchall() or []:
+            lid = to_int_or_none(r["id_mpr_linea"])
+            total = to_decimal_or_none(r["total"]) or Decimal("0")
+            if lid in por_linea:
+                por_linea[lid]["cantidad_efectiva"] += total
+            elif lid is None and len(por_linea) == 1:
+                next(iter(por_linea.values()))["cantidad_efectiva"] += total
+            elif lid is None:
+                sin_linea += total
+        return {"opciones": list(por_linea.values()), "sin_linea": sin_linea}
+
+
 def obtener_linea_parte(
     base_empresa: str,
     id_mpr_parte: int,
@@ -425,6 +580,8 @@ def crear_ajuste(
     motivo: str,
     id_usuario: int,
     uuid_ajuste: Optional[str] = None,
+    *,
+    id_mpr_linea: Optional[int] = None,
 ) -> ParteAjusteRecord:
     base = (base_empresa or "").strip()
     uid = str(uuid_ajuste or uuid.uuid4())
@@ -432,15 +589,16 @@ def crear_ajuste(
         cursor.execute(
             """
             INSERT INTO mpr_parte_ajuste
-                (uuid_ajuste, id_mpr_parte, id_articulo, id_operario, delta, motivo,
+                (uuid_ajuste, id_mpr_parte, id_articulo, id_operario, id_mpr_linea, delta, motivo,
                  id_usuario, ajuste_fisico_ok)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 0)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0)
             """,
             [
                 uid,
                 int(id_mpr_parte),
                 int(id_articulo),
                 int(id_operario),
+                id_mpr_linea,
                 delta,
                 str_or_default(motivo, "-"),
                 int(id_usuario),
@@ -649,6 +807,19 @@ def _aplicar_lineas_planilla_diferencial(
     for (id_maq, id_art), cel in por_celda.items():
         id_op = to_int_or_none(cel.get("id_operario"))
         cantidad = to_decimal_or_none(cel.get("cantidad")) or Decimal("0")
+        id_linea = to_int_or_none(cel.get("id_mpr_linea"))
+        cursor.execute(
+            """SELECT id_mpr_linea FROM mpr_parte_linea
+               WHERE id_mpr_parte = %s AND id_mpr_maquina = %s AND id_articulo = %s FOR UPDATE""",
+            [int(id_parte), id_maq, id_art],
+        )
+        anteriores = cursor.fetchall() or []
+        if anteriores:
+            # No reatribuir máquinas que cambiaron de línea ni completar historia.
+            guardadas = {to_int_or_none(r.get("id_mpr_linea") if isinstance(r, dict) else r[0]) for r in anteriores}
+            if len(guardadas) != 1 or any(lid is not None and lid != id_linea for lid in guardadas):
+                raise ValueError("La máquina cambió de línea desde la carga; revisá la celda antes de rectificar.")
+            id_linea = guardadas.pop()
         cursor.execute(
             """
             DELETE FROM mpr_parte_linea
@@ -663,8 +834,8 @@ def _aplicar_lineas_planilla_diferencial(
                 """
                 INSERT INTO mpr_parte_linea
                     (id_mpr_parte, id_articulo, id_operario, operario_nombre, cantidad,
-                     id_mpr_maquina, maquina_nombre, cantidad_declarada, cantidad_aprobada, gap, motivo)
-                VALUES (%s, %s, %s, %s, 0, %s, %s, %s, NULL, 0, NULL)
+                     id_mpr_maquina, maquina_nombre, id_mpr_linea, cantidad_declarada, cantidad_aprobada, gap, motivo)
+                VALUES (%s, %s, %s, %s, 0, %s, %s, %s, %s, NULL, 0, NULL)
                 """,
                 [
                     int(id_parte),
@@ -673,6 +844,7 @@ def _aplicar_lineas_planilla_diferencial(
                     str_or_default(cel.get("operario_nombre"), "-"),
                     id_maq,
                     str_or_default(cel.get("maquina_nombre"), "-"),
+                    id_linea,
                     cantidad,
                 ],
             )
@@ -681,8 +853,8 @@ def _aplicar_lineas_planilla_diferencial(
                 """
                 INSERT INTO mpr_parte_linea
                     (id_mpr_parte, id_articulo, id_operario, operario_nombre, cantidad,
-                     id_mpr_maquina, maquina_nombre, cantidad_declarada, cantidad_aprobada, gap, motivo)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, NULL)
+                     id_mpr_maquina, maquina_nombre, id_mpr_linea, cantidad_declarada, cantidad_aprobada, gap, motivo)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, NULL)
                 """,
                 [
                     int(id_parte),
@@ -692,6 +864,7 @@ def _aplicar_lineas_planilla_diferencial(
                     cantidad,
                     id_maq,
                     str_or_default(cel.get("maquina_nombre"), "-"),
+                    id_linea,
                     cantidad,
                     cantidad,
                 ],

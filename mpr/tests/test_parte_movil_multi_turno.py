@@ -26,7 +26,7 @@ class TestParteMovilMultiTurno(SimpleTestCase):
     @PATCH_BLOQUEO
     @patch("mpr.repositories.maquina_linea.maquinas_de_linea", return_value=[])
     @patch("mpr.repositories.maquina_linea.obtener_linea", return_value={"nombre": "L1"})
-    @patch("mpr.services_operario.resolver_linea_operario")
+    @patch("mpr.services_operario.resolver_lineas_operario")
     @patch("mpr.repositories.turno_roster.obtener_turno_record")
     @patch("mpr.repositories.turno_roster.turnos_del_operario_dia", return_value=[1, 2])
     def test_dos_turnos_resuelve_linea_independiente(
@@ -35,7 +35,7 @@ class TestParteMovilMultiTurno(SimpleTestCase):
         mock_obtener_turno.side_effect = lambda _b, tid: self._mock_turno(
             tid, "Mañana" if tid == 1 else "Tarde"
         )
-        mock_resolver.side_effect = lambda _b, _op, _f, id_turno: 10 if id_turno == 1 else 20
+        mock_resolver.side_effect = lambda _b, _op, _f, id_turno: [10, 11] if id_turno == 1 else [20]
 
         ctx_manana = construir_grilla_carga_movil(
             EMPRESA, ID_OPERARIO, ID_USUARIO, fecha=FECHA, id_turno=1
@@ -48,6 +48,7 @@ class TestParteMovilMultiTurno(SimpleTestCase):
         self.assertEqual(ctx_manana["id_linea"], 10)
         self.assertEqual(ctx_tarde["id_turno"], 2)
         self.assertEqual(ctx_tarde["id_linea"], 20)
+        self.assertEqual([ln["id"] for ln in ctx_manana["lineas_asignadas"]], [10, 11])
         self.assertTrue(ctx_manana["multi_turno"])
         mock_resolver.assert_any_call(EMPRESA, ID_OPERARIO, FECHA, 1)
         mock_resolver.assert_any_call(EMPRESA, ID_OPERARIO, FECHA, 2)
@@ -55,7 +56,7 @@ class TestParteMovilMultiTurno(SimpleTestCase):
     @patch("mpr.services._motivo_bloqueo_roster_celda")
     @patch("mpr.repositories.maquina_linea.maquinas_de_linea", return_value=[{"id": 1, "codigo": "M1"}])
     @patch("mpr.repositories.maquina_linea.obtener_linea", return_value={"nombre": "L1"})
-    @patch("mpr.services_operario.resolver_linea_operario", return_value=10)
+    @patch("mpr.services_operario.resolver_lineas_operario", return_value=[10])
     @patch("mpr.repositories.maquina_articulo.listar_articulos_vigentes", return_value=[])
     @patch("mpr.repositories.parte_movil.obtener_parte_movil_editable", return_value=None)
     @patch("mpr.repositories.turno_roster.obtener_turno_record")
@@ -92,7 +93,7 @@ class TestParteMovilMultiTurno(SimpleTestCase):
     @PATCH_BLOQUEO
     @patch("mpr.repositories.maquina_linea.maquinas_de_linea", return_value=[])
     @patch("mpr.repositories.maquina_linea.obtener_linea", return_value={"nombre": "L1"})
-    @patch("mpr.services_operario.resolver_linea_operario", return_value=10)
+    @patch("mpr.services_operario.resolver_lineas_operario", return_value=[10])
     @patch("mpr.repositories.turno_roster.obtener_turno_record")
     @patch("mpr.repositories.turno_roster.turnos_del_operario_dia", return_value=[1])
     def test_un_solo_turno_sin_multi(
