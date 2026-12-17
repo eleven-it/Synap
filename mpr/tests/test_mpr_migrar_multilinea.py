@@ -1,3 +1,4 @@
+import os
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -263,3 +264,144 @@ class ComandoTest(SimpleTestCase):
             with self.assertRaises(CommandError) as cm:
                 call_command("mpr_migrar_multilinea", "b", "--apply", "--confirmo-ventana", "--json")
         self.assertEqual(cm.exception.returncode, 2)
+
+
+MARIADB_VERSION = "mysqldump from 11.8.3-MariaDB, client 10.19 for debian-linux-gnu (x86_64)"
+MYSQL8_VERSION = "mysqldump  Ver 8.0.36 for Linux on x86_64 (MySQL Community Server - GPL)"
+ERR_2026 = (
+    'mysqldump: Got error: 2026: "TLS/SSL error: SSL is required, but the server does not support it" '
+    "when trying to connect"
+)
+
+
+class _FakeDump:
+    """Simula mysqldump: primer intento falla con err_inicial; los reintentos dependen de flags_ok."""
+
+    def __init__(self, version, err_inicial=None, flags_ok=(), flags_desconocidos=(), parcial=True):
+        self.version = version
+        self.err_inicial = err_inicial
+        self.flags_ok = set(flags_ok)
+        self.flags_desconocidos = set(flags_desconocidos)
+        self.parcial = parcial
+        self.llamadas = []
+
+    @staticmethod
+    def _salida(cmd):
+        for a in cmd:
+            if a.startswith("--result-file="):
+                return a.split("=", 1)[1]
+        return None
+
+    def __call__(self, cmd, **kw):
+        self.llamadas.append(list(cmd))
+        if "--version" in cmd or "--help" in cmd:
+            return SimpleNamespace(returncode=0, stdout=self.version, stderr="")
+        out = self._salida(cmd)
+        flags = [a for a in cmd if a in ("--skip-ssl", "--ssl-mode=DISABLED")]
+        dumps = [c for c in self.llamadas if "--version" not in c and "--help" not in c]
+        if len(dumps) == 1 and self.err_inicial:
+            if self.parcial:
+                with open(out, "w") as f:
+                    f.write("-- dump parcial\n")
+            self.ultimo_parcial_existia = os.path.exists(out)
+            return SimpleNamespace(returncode=2, stdout="", stderr=self.err_inicial)
+        for fl in flags:
+            if fl in self.flags_desconocidos:
+                return SimpleNamespace(returncode=7, stdout="", stderr="mysqldump: unknown variable '{}'".format(fl))
+        if self.err_inicial and not (set(flags) & self.flags_ok):
+            return SimpleNamespace(returncode=2, stdout="", stderr=self.err_inicial)
+        if self.err_inicial and len(dumps) > 1:
+            # el reintento no debe ver la salida parcial del intento anterior
+            self.parcial_antes_reintento = os.path.exists(out)
+        with open(out, "w") as f:
+            f.write("-- dump\n-- Dump completed on 2026-12-17\n")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def dumps(self):
+        return [c for c in self.llamadas if "--version" not in c and "--help" not in c]
+
+
+class DumpSslFallbackTest(SimpleTestCase):
+    def setUp(self):
+        import tempfile
+
+        self.dir = tempfile.mkdtemp()
+        self.out = os.path.join(self.dir, "d.sql")
+
+    def _cfg(self):
+        return {"HOST": "db", "PORT": 3306, "USER": "u", "PASSWORD": "s3cr3t"}
+
+    def test_error_2026_mariadb_reintenta_con_skip_ssl(self):
+        fake = _FakeDump(MARIADB_VERSION, ERR_2026, flags_ok={"--skip-ssl"})
+        res = svc.hacer_dump(self._cfg(), "b", ["mpr_parte"], self.out, "mysqldump", fake)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["ssl_fallback"], "--skip-ssl")
+        dumps = fake.dumps()
+        self.assertEqual(len(dumps), 2)
+        self.assertNotIn("--skip-ssl", dumps[0])
+        self.assertIn("--skip-ssl", dumps[1])
+        self.assertFalse(fake.parcial_antes_reintento)
+        self.assertIn("2026", res["ssl_fallback_motivo"])
+
+    def test_error_2026_oracle_mysql8_reintenta_con_ssl_mode_disabled(self):
+        fake = _FakeDump(MYSQL8_VERSION, ERR_2026, flags_ok={"--ssl-mode=DISABLED"})
+        res = svc.hacer_dump(self._cfg(), "b", ["mpr_parte"], self.out, "mysqldump", fake)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["ssl_fallback"], "--ssl-mode=DISABLED")
+        self.assertIn("--ssl-mode=DISABLED", fake.dumps()[1])
+        self.assertNotIn("--skip-ssl", fake.dumps()[1])
+
+    def test_flag_rechazado_por_el_binario_prueba_el_otro(self):
+        fake = _FakeDump(
+            "mysqldump desconocido", ERR_2026, flags_ok={"--ssl-mode=DISABLED"}, flags_desconocidos={"--skip-ssl"}
+        )
+        res = svc.hacer_dump(self._cfg(), "b", ["mpr_parte"], self.out, "mysqldump", fake)
+        self.assertEqual(res["ssl_fallback"], "--ssl-mode=DISABLED")
+        self.assertEqual(len(fake.dumps()), 3)
+
+    def test_reintento_sin_ssl_tambien_falla_aborta(self):
+        fake = _FakeDump(MARIADB_VERSION, ERR_2026, flags_ok=set())
+        with self.assertRaises(svc.MigracionAbortada):
+            svc.hacer_dump(self._cfg(), "b", ["mpr_parte"], self.out, "mysqldump", fake)
+        self.assertEqual(len(fake.dumps()), 2)
+
+    def test_error_distinto_de_ssl_no_reintenta(self):
+        for err in (
+            "mysqldump: Got error: 1045: Access denied for user 'u'@'x' (using password: YES)",
+            "mysqldump: Got error: 2003: Can't connect to MySQL server on 'db' (111)",
+            "mysqldump: Error: 'Can't create/write to file' (Errcode: 28)",
+        ):
+            fake = _FakeDump(MARIADB_VERSION, err)
+            out = os.path.join(self.dir, "e.sql")
+            with self.assertRaises(svc.MigracionAbortada):
+                svc.hacer_dump(self._cfg(), "b", ["mpr_parte"], out, "mysqldump", fake)
+            self.assertEqual(len(fake.dumps()), 1, err)
+
+    def test_corrida_normal_sin_flags_ssl(self):
+        fake = _FakeDump(MARIADB_VERSION)
+        res = svc.hacer_dump(self._cfg(), "b", ["mpr_parte"], self.out, "mysqldump", fake)
+        self.assertTrue(res["ok"])
+        self.assertIsNone(res["ssl_fallback"])
+        self.assertEqual(len(fake.llamadas), 1)  # ni --version ni --help
+        cmd = fake.dumps()[0]
+        self.assertFalse([a for a in cmd if "ssl" in a.lower()])
+
+    def test_deteccion_por_version(self):
+        self.assertEqual(
+            svc.flags_ssl_desactivado("x", _FakeDump(MARIADB_VERSION))[0], "--skip-ssl"
+        )
+        self.assertEqual(
+            svc.flags_ssl_desactivado("x", _FakeDump(MYSQL8_VERSION))[0], "--ssl-mode=DISABLED"
+        )
+        self.assertEqual(
+            svc.flags_ssl_desactivado("x", _FakeDump("mysqldump  Ver 10.13 Distrib 5.7.44, for linux"))[0],
+            "--skip-ssl",
+        )
+
+    def test_reporte_indica_fallback(self):
+        rep = {
+            "modo": "apply",
+            "base": "b",
+            "backup": {"path": "/b.sql", "bytes": 10, "tablas": ["mpr_parte"], "ssl_fallback": "--skip-ssl"},
+        }
+        self.assertIn('fallback sin SSL (--skip-ssl)', svc.formatear_reporte(rep))

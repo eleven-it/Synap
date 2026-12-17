@@ -642,7 +642,12 @@ def ejecutar_rollback(conn, snap_pl: str, ids: Sequence[int], observado: EstadoD
 
 
 def armar_comando_dump(
-    mysqldump_bin: str, defaults_file: str, base: str, tablas: Sequence[str], salida: str
+    mysqldump_bin: str,
+    defaults_file: str,
+    base: str,
+    tablas: Sequence[str],
+    salida: str,
+    ssl_flag: Optional[str] = None,
 ) -> List[str]:
     return [
         mysqldump_bin,
@@ -651,10 +656,72 @@ def armar_comando_dump(
         "--skip-lock-tables",
         "--no-tablespaces",
         "--default-character-set=utf8mb4",
+        *([ssl_flag] if ssl_flag else []),
         "--result-file=" + salida,
         base,
         *tablas,
     ]
+
+
+# El cliente exige TLS pero el servidor no lo soporta (mariadb-dump contra MySQL sin TLS).
+_SSL_NO_SOPORTADO_RE = re.compile(
+    r"(error:\s*2026\b|TLS/SSL error|SSL is required,? but the server does not support it)",
+    re.IGNORECASE,
+)
+# El binario no reconoce la opción SSL que le pasamos.
+_OPCION_DESCONOCIDA_RE = re.compile(
+    r"(unknown (variable|option|suffix)|unrecognized option)", re.IGNORECASE
+)
+
+
+def es_error_ssl_no_soportado(stderr: str) -> bool:
+    return bool(_SSL_NO_SOPORTADO_RE.search(stderr or ""))
+
+
+def flags_ssl_desactivado(mysqldump_bin: str, runner: Callable[..., Any] = subprocess.run) -> List[str]:
+    """
+    Flags para desactivar SSL, en orden de preferencia según el binario:
+    - mariadb-dump (el ``mysqldump`` de Debian) y Oracle MySQL <= 5.7: ``--skip-ssl``.
+    - Oracle MySQL 8.0+: ``--ssl-mode=DISABLED``.
+    """
+    info = ""
+    for arg in ("--version", "--help"):
+        try:
+            proc = runner([mysqldump_bin, arg], capture_output=True, text=True, timeout=60)
+            info += " " + (getattr(proc, "stdout", "") or "") + " " + (getattr(proc, "stderr", "") or "")
+        except Exception:
+            pass
+    low = info.lower()
+    if "mariadb" in low:
+        return ["--skip-ssl", "--ssl-mode=DISABLED"]
+    m = re.search(r"distrib\s+(\d+)\.(\d+)", low) or re.search(r"ver\s+(\d+)\.(\d+)", low)
+    if m:
+        if int(m.group(1)) >= 8:
+            return ["--ssl-mode=DISABLED", "--skip-ssl"]
+        return ["--skip-ssl", "--ssl-mode=DISABLED"]
+    if "--ssl-mode" in low and "--skip-ssl" not in low:
+        return ["--ssl-mode=DISABLED", "--skip-ssl"]
+    return ["--skip-ssl", "--ssl-mode=DISABLED"]
+
+
+def _borrar_si_existe(path: str) -> None:
+    try:
+        if os.path.exists(path):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def _validar_dump(rc: int, err: str, salida: str) -> None:
+    if rc != 0:
+        raise MigracionAbortada("mysqldump falló (código {}): {}".format(rc, err[-500:]))
+    if not os.path.isfile(salida) or os.path.getsize(salida) == 0:
+        raise MigracionAbortada("mysqldump no generó {}.".format(salida))
+    with open(salida, "rb") as f:
+        f.seek(max(0, os.path.getsize(salida) - 300))
+        cola = f.read().decode("utf-8", "replace")
+    if "Dump completed" not in cola:
+        raise MigracionAbortada("El dump {} parece incompleto (sin 'Dump completed').".format(salida))
 
 
 def hacer_dump(
@@ -665,7 +732,15 @@ def hacer_dump(
     mysqldump_bin: str = "mysqldump",
     runner: Callable[..., Any] = subprocess.run,
 ) -> Dict[str, Any]:
-    """mysqldump con credenciales en un archivo temporal 0600 (no en la línea de comando)."""
+    """
+    mysqldump con credenciales en un archivo temporal 0600 (no en la línea de comando).
+
+    Primero corre con el comportamiento normal del cliente (si el servidor soporta TLS, lo usa).
+    Si falla SOLO porque el cliente exige TLS y el servidor no lo soporta (error 2026 /
+    "TLS/SSL error" / "SSL is required, but the server does not support it"), borra la salida
+    parcial y reintenta desactivando SSL con el flag que soporte el binario. Cualquier otro
+    error aborta sin reintentar.
+    """
     fd, defaults = tempfile.mkstemp(prefix="synap_dump_", suffix=".cnf")
     try:
         with os.fdopen(fd, "w") as f:
@@ -677,21 +752,47 @@ def hacer_dump(
                 pw = str(cfg["PASSWORD"]).replace("\\", "\\\\").replace('"', '\\"')
                 f.write('password="{}"\n'.format(pw))
         os.chmod(defaults, 0o600)
-        cmd = armar_comando_dump(mysqldump_bin, defaults, base, tablas, salida)
-        proc = runner(cmd, capture_output=True, text=True, timeout=3600)
-        rc = getattr(proc, "returncode", 1)
-        err = (getattr(proc, "stderr", "") or "").strip()
-        if rc != 0:
-            raise MigracionAbortada("mysqldump falló (código {}): {}".format(rc, err[-500:]))
-        if not os.path.isfile(salida) or os.path.getsize(salida) == 0:
-            raise MigracionAbortada("mysqldump no generó {}.".format(salida))
-        with open(salida, "rb") as f:
-            f.seek(max(0, os.path.getsize(salida) - 300))
-            cola = f.read().decode("utf-8", "replace")
-        if "Dump completed" not in cola:
-            raise MigracionAbortada("El dump {} parece incompleto (sin 'Dump completed').".format(salida))
+
+        def correr(ssl_flag: Optional[str]) -> Tuple[int, str]:
+            cmd = armar_comando_dump(mysqldump_bin, defaults, base, tablas, salida, ssl_flag)
+            try:
+                proc = runner(cmd, capture_output=True, text=True, timeout=3600)
+            except OSError as e:
+                raise MigracionAbortada("No se pudo ejecutar mysqldump: {}".format(e))
+            return int(getattr(proc, "returncode", 1)), (getattr(proc, "stderr", "") or "").strip()
+
+        ssl_fallback: Optional[str] = None
+        primer_error = ""
+        rc, err = correr(None)
+        if rc != 0 and es_error_ssl_no_soportado(err):
+            primer_error = err
+            flags = flags_ssl_desactivado(mysqldump_bin, runner)
+            for i, flag in enumerate(flags):
+                _borrar_si_existe(salida)
+                rc, err = correr(flag)
+                if rc == 0:
+                    ssl_fallback = flag
+                    break
+                # Solo se prueba el otro flag si el binario rechazó la opción.
+                if not _OPCION_DESCONOCIDA_RE.search(err) or i == len(flags) - 1:
+                    break
+            if ssl_fallback is None:
+                raise MigracionAbortada(
+                    "mysqldump falló por SSL no soportado y también al reintentar sin SSL "
+                    "(código {}): {}. Error original: {}".format(rc, err[-300:], primer_error[-300:])
+                )
+        _validar_dump(rc, err, salida)
         os.chmod(salida, 0o600)  # el dump tiene datos de producción
-        return {"ok": True, "path": salida, "bytes": os.path.getsize(salida), "tablas": list(tablas)}
+        res: Dict[str, Any] = {
+            "ok": True,
+            "path": salida,
+            "bytes": os.path.getsize(salida),
+            "tablas": list(tablas),
+            "ssl_fallback": ssl_fallback,
+        }
+        if ssl_fallback:
+            res["ssl_fallback_motivo"] = primer_error[-300:]
+        return res
     finally:
         try:
             os.unlink(defaults)
@@ -859,7 +960,12 @@ def ejecutar_migracion(
         except (MigracionAbortada, OSError) as e:
             rep["avisos"].append("Quedaron creadas las tablas snapshot {} (se pueden borrar).".format(creadas))
             raise MigracionAbortada(str(e))
-        paso("mysqldump OK ({} bytes).".format(rep["backup"].get("bytes")))
+        paso(
+            "mysqldump OK ({} bytes{}).".format(
+                rep["backup"].get("bytes"),
+                ", fallback sin SSL " + rep["backup"]["ssl_fallback"] if rep["backup"].get("ssl_fallback") else "",
+            )
+        )
 
         # 4) Control de ventana antes de migrar
         antes = leer_estado(cursor)
@@ -995,6 +1101,10 @@ def formatear_reporte(rep: Dict[str, Any]) -> str:
     if rep.get("backup"):
         b = rep["backup"]
         L.append("Backup: {} ({} bytes, {} tablas)".format(b["path"], b["bytes"], len(b["tablas"])))
+        if b.get("ssl_fallback"):
+            L.append("  SSL: fallback sin SSL ({}) porque el servidor no soporta TLS/SSL.".format(b["ssl_fallback"]))
+        else:
+            L.append("  SSL: comportamiento normal del cliente (sin fallback).")
     for p in rep.get("proveedores") or []:
         L.append("  [{}] {}: {}".format("OK" if p["success"] else "FALLÓ", p["id"], p["message"]))
     v = rep.get("verificacion")
