@@ -4376,7 +4376,8 @@ def _agrupar_resumen_por_mes(dias: List[Dict[str, Any]], modo: str) -> List[Dict
     """Agrupa el resumen diario por Año/Mes con subtotal de producción (parte).
 
     Réplica del pivote «Produccion Diario» (Origen=Producción): filas por día con
-    subtotal por mes y total. Consolida la cantidad registrada (parte) por día.
+    subtotal por mes y total. Consolida la cantidad registrada (parte aprobado +
+    ajustes) por día.
     """
     from mpr.reportes_presentacion import formatear_cantidad_reporte
 
@@ -4384,7 +4385,7 @@ def _agrupar_resumen_por_mes(dias: List[Dict[str, Any]], modo: str) -> List[Dict
     actual: Optional[Dict[str, Any]] = None
     for d in dias:
         # Solo días con producción registrada (como el pivote «Produccion Diario»).
-        if int(d.get("parte") or 0) <= 0:
+        if int(d.get("parte") or 0) == 0:
             continue
         f = d.get("fecha")
         anio = getattr(f, "year", 0)
@@ -4398,6 +4399,71 @@ def _agrupar_resumen_por_mes(dias: List[Dict[str, Any]], modo: str) -> List[Dict
     for g in grupos:
         g["subtotal_display"] = formatear_cantidad_reporte(g["subtotal"], modo)
     return grupos
+
+
+def _agrupar_resumen_por_anio(
+    meses: List[Dict[str, Any]], modo: str
+) -> List[Dict[str, Any]]:
+    """Agrupa los meses del resumen diario por año con subtotal anual."""
+    from mpr.reportes_presentacion import formatear_cantidad_reporte
+
+    anios: List[Dict[str, Any]] = []
+    actual: Optional[Dict[str, Any]] = None
+    for m in meses or []:
+        if actual is None or actual["anio"] != m["anio"]:
+            actual = {
+                "anio": m["anio"],
+                "anio_label": f"Año {m['anio']}",
+                "meses": [],
+                "subtotal": 0,
+                "dias_count": 0,
+            }
+            anios.append(actual)
+        actual["meses"].append(m)
+        actual["subtotal"] += int(m.get("subtotal") or 0)
+        actual["dias_count"] += len(m.get("dias") or [])
+    for a in anios:
+        a["subtotal_display"] = formatear_cantidad_reporte(a["subtotal"], modo)
+    return anios
+
+
+def _filas_csv_resumen_diario(context: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Filas CSV del Resumen diario con la misma estructura que la tabla.
+
+    Día → Subtotal mes → (Subtotal año si el rango abarca más de un año) → Total general.
+    Solo días con producción registrada, igual que la vista.
+    """
+    anios = context.get("anios_resumen") or []
+    varios = bool(context.get("resumen_varios_anios"))
+    filas: List[Dict[str, Any]] = []
+    if not anios:
+        return filas
+    for a in anios:
+        for m in a.get("meses") or []:
+            for d in m.get("dias") or []:
+                filas.append({
+                    "fecha_display": d.get("fecha_display"),
+                    "parte": d.get("parte"),
+                    "parte_display": d.get("parte_display", d.get("parte")),
+                })
+            filas.append({
+                "fecha_display": f"Subtotal {m.get('mes_label')}",
+                "parte": m.get("subtotal"),
+                "parte_display": m.get("subtotal_display", m.get("subtotal")),
+            })
+        if varios:
+            filas.append({
+                "fecha_display": f"Subtotal {a.get('anio_label')}",
+                "parte": a.get("subtotal"),
+                "parte_display": a.get("subtotal_display", a.get("subtotal")),
+            })
+    totales = context.get("totales") or {}
+    filas.append({
+        "fecha_display": "Total general",
+        "parte": totales.get("parte", 0),
+        "parte_display": totales.get("parte_display", totales.get("parte", 0)),
+    })
+    return filas
 
 
 class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
@@ -4481,7 +4547,10 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
         columnas = columnas_csv_para_modo(grupo, reporte, modo)
         if not columnas:
             return HttpResponse("Exportación no disponible para este reporte.", status=400)
-        filas = context.get("filas") or context.get("dias") or []
+        if grupo == "produccion" and reporte == "resumen_diario":
+            filas = _filas_csv_resumen_diario(context)
+        else:
+            filas = context.get("filas") or context.get("dias") or []
         nombre = f"{titulo.replace(' ', '_').lower()}.csv"
         payload = filas_a_csv(filas, columnas)
         resp = HttpResponse(payload, content_type="text/csv; charset=utf-8")
@@ -4937,9 +5006,13 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
                 reporte_ctx["mpr_charts"] = charts
         context.update(reporte_ctx)
         if grupo == "produccion" and reporte == "resumen_diario":
-            context["meses_resumen"] = _agrupar_resumen_por_mes(
+            meses_resumen = _agrupar_resumen_por_mes(
                 context.get("dias") or [], modo_presentacion
             )
+            anios_resumen = _agrupar_resumen_por_anio(meses_resumen, modo_presentacion)
+            context["meses_resumen"] = meses_resumen
+            context["anios_resumen"] = anios_resumen
+            context["resumen_varios_anios"] = len(anios_resumen) > 1
         return context
 
 
