@@ -47,7 +47,7 @@ ID_MAQUINA = 0
 
 def _celdas_parte_mock(id_art=42, cantidad=15.0, id_op=ID_OPERARIO, turno=TURNO_ID, id_maq=ID_MAQUINA):
     return {
-        (id_maq, id_art, id_op, turno): {
+        (id_art, id_op, turno, None): {
             "cantidad": Decimal(str(cantidad)),
             "operario_nombre": "Operario Test",
             "maquina_nombre": "—" if not id_maq else f"Máq {id_maq}",
@@ -126,7 +126,7 @@ class TestConstruirGrillaClasificacionProduccion(SimpleTestCase):
             patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=False),
             patch("mpr.repositories.clasificacion_borrador.listar_lineas_borrador_cc_consolidado", return_value=[]),
             patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={}),
-            patch("mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha", return_value={}),
+            patch("mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha", return_value={}),
         ]
         for p in self._patches:
             p.start()
@@ -142,38 +142,31 @@ class TestConstruirGrillaClasificacionProduccion(SimpleTestCase):
 
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={42: {"Produccion": 15.0}})
     @patch("mpr.services._fetch_descripciones_articulo", return_value=_desc_map(id_art=42))
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_grilla_sin_turno_lista_filas(self, mock_celdas, _fetch, _pivot):
         mock_celdas.return_value = _celdas_parte_mock(cantidad=15.0)
         resultado = construir_grilla_clasificacion_produccion(EMPRESA, FECHA_OBJ)
         self.assertFalse(resultado["filas_vacio"])
         self.assertEqual(len(resultado["bloques"]), 1)
         self.assertEqual(resultado["bloques"][0]["saldo_produccion"], Decimal("15"))
-        mock_celdas.assert_called_with(EMPRESA, FECHA_OBJ, None)
+        mock_celdas.assert_called_with(EMPRESA, FECHA_OBJ)
 
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={42: {"Produccion": 10.0}})
     @patch("mpr.services._fetch_descripciones_articulo", return_value=_desc_map(id_art=42))
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     def test_turno_id_ignorado_pasa_none(self, mock_celdas, _fetch, _pivot):
         mock_celdas.return_value = _celdas_parte_mock(cantidad=10.0)
         construir_grilla_clasificacion_produccion(EMPRESA, FECHA_OBJ, TURNO_ID)
-        mock_celdas.assert_called_once_with(EMPRESA, FECHA_OBJ, None)
+        mock_celdas.assert_called_once_with(EMPRESA, FECHA_OBJ)
 
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={42: {"Produccion": 24.0}})
     @patch("mpr.services._fetch_descripciones_articulo", return_value={42: ("C-42", "Art 42")})
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
-    def test_colapsa_maquinas_mismo_operario_turno(self, mock_celdas, _fetch, _pivot):
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
+    def test_recibe_total_colapsado_mismo_operario_turno(self, mock_celdas, _fetch, _pivot):
         mock_celdas.return_value = {
-            (20, 42, ID_OPERARIO, TURNO_ID): {
-                "cantidad": Decimal("12"),
+            (42, ID_OPERARIO, TURNO_ID, None): {
+                "cantidad": Decimal("24"),
                 "operario_nombre": "Op A",
-                "maquina_nombre": "Maquina 20",
-                "turno_nombre": "Mañana",
-            },
-            (21, 42, ID_OPERARIO, TURNO_ID): {
-                "cantidad": Decimal("12"),
-                "operario_nombre": "Op A",
-                "maquina_nombre": "Maquina 21",
                 "turno_nombre": "Mañana",
             },
         }
@@ -184,7 +177,7 @@ class TestConstruirGrillaClasificacionProduccion(SimpleTestCase):
 
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={99: {"Produccion": 50.0}})
     @patch("mpr.services._fetch_descripciones_articulo", return_value={99: ("H", "Huerfano")})
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea", return_value={})
     def test_huerfano_solo_semi(self, _celdas, _fetch, _pivot):
         resultado = construir_grilla_clasificacion_produccion(EMPRESA, FECHA_OBJ)
         self.assertEqual(len(resultado["bloques"]), 1)
@@ -585,8 +578,8 @@ class TestConstruirGrillaBorradorPrecarga(TestCase):
     @patch("mpr.repositories.clasificacion_borrador.tiene_borrador_cc_consolidado", return_value=True)
     @patch("mpr.repositories.clasificacion_borrador.listar_lineas_borrador_cc_consolidado")
     @patch("mpr.repositories.transicion_lote.semi_agregado_por_articulo_fecha", return_value={})
-    @patch("mpr.repositories.transicion_lote.clasificado_segunda_scrap_por_celda_fecha", return_value={})
-    @patch("mpr.repositories.parte.acumular_celdas_clasificacion_maquina_turno")
+    @patch("mpr.repositories.transicion_lote.desglose_cc_confirmado_por_celda_fecha", return_value={})
+    @patch("mpr.services_cc_consolidado.acumular_celdas_cc_por_linea")
     @patch("mpr.services._fetch_descripciones_articulo", return_value=_desc_map(id_art=42))
     @patch("mpr.services_cc_consolidado._pivot_saldo_produccion", return_value={42: {"Produccion": 15.0}})
     def test_precarga_borrador_007(self, _pivot, _fetch, mock_celdas, *_rest):
