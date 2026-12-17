@@ -18,19 +18,19 @@
     <p class="mb-4 text-xs text-slate-500 dark:text-slate-400">Los saldos son los actuales al abrir esta página, en unidades base. Pueden cambiar; se vuelven a validar al confirmar.</p>
     <div class="overflow-x-auto">
       <table class="min-w-[1050px] w-full text-left text-sm">
-        <thead class="bg-slate-100 text-xs uppercase dark:bg-slate-900"><tr><th class="p-2">Artículo</th><th class="p-2">Stock origen<br><span class="font-normal normal-case">Depósito {{ transferencia.deposito_origen }} · unid.</span></th><th class="p-2">Enviado</th><th class="p-2">Recibido</th><th class="p-2">Presentación</th><th class="p-2">Stock recepción<br><span class="font-normal normal-case">Depósito {{ transferencia.deposito_destino }} · unid.</span></th><th class="p-2">Diferencia (unid.)</th></tr></thead>
+        <thead class="bg-slate-100 text-xs uppercase dark:bg-slate-900"><tr><th class="p-2">Artículo</th><th class="p-2 text-right">Stock origen<br><span class="font-normal normal-case">Depósito {{ transferencia.deposito_origen }} · unid.</span></th><th class="p-2 text-right">Enviado</th><th class="p-2 text-right">Recibido</th><th class="p-2">Presentación</th><th class="p-2 text-right">Stock recepción<br><span class="font-normal normal-case">Depósito {{ transferencia.deposito_destino }} · unid.</span></th><th class="p-2 text-right">Diferencia (unid.)</th></tr></thead>
         <tbody>
           {% for linea in transferencia.renglones %}
           <tr class="border-t border-slate-200 dark:border-slate-700" data-recepcion-linea data-enviado="{{ linea.unidades_enviadas }}">
             <td class="p-2"><strong>{{ linea.Descripcion|default:linea.CodigoArticulo }}</strong><span class="block text-xs text-slate-500">{{ linea.CodigoArticulo }} · #{{ linea.IDArt }}</span></td>
-            <td class="p-2 whitespace-nowrap font-semibold tabular-nums {% if linea.stock_origen_actual <= 0 %}text-amber-700 dark:text-amber-300{% endif %}">{{ linea.stock_origen_actual|floatformat:"-6" }}</td>
-            <td class="p-2 whitespace-nowrap">{{ linea.Cantidad }} {{ linea.tipo_unidad }}<span class="block text-xs text-slate-500">{{ linea.unidades_enviadas }} unidades</span></td>
-            <td class="p-2"><input aria-label="Cantidad recibida de {{ linea.Descripcion|default:linea.CodigoArticulo }}" type="number" min="0" step="0.000001" required name="cantidad_{{ linea.Orden }}" value="{{ linea.Cantidad }}" class="w-28 rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" data-cantidad></td>
+            <td class="p-2 text-right whitespace-nowrap font-semibold tabular-nums {% if linea.stock_origen_actual <= 0 %}text-amber-700 dark:text-amber-300{% endif %}">{{ linea.stock_origen_actual|floatformat:"-6g" }}</td>
+            <td class="p-2 text-right whitespace-nowrap tabular-nums">{{ linea.Cantidad|floatformat:"-6g" }} {{ linea.tipo_unidad }}<span class="block text-xs text-slate-500">{{ linea.unidades_enviadas|floatformat:"-6g" }} unidades</span></td>
+            <td class="p-2 text-right"><input aria-label="Cantidad recibida de {{ linea.Descripcion|default:linea.CodigoArticulo }}" type="number" min="0" step="0.000001" required name="cantidad_{{ linea.Orden }}" value="{{ linea.Cantidad|floatformat:'-6u' }}" class="w-28 rounded-lg border border-slate-300 bg-white p-2 text-right tabular-nums text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" data-cantidad></td>
             <td class="p-2"><select name="tipo_unidad_{{ linea.Orden }}" aria-label="Presentación recibida de {{ linea.Descripcion|default:linea.CodigoArticulo }}" class="rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" data-tipo>
               {% for tipo, factor in linea.opciones.items %}<option value="{{ tipo }}" data-factor="{{ factor }}" {% if tipo == linea.tipo_unidad %}selected{% endif %}>{{ tipo }} ({{ factor }} unid.)</option>{% endfor %}
             </select></td>
-            <td class="p-2 whitespace-nowrap font-semibold tabular-nums">{{ linea.stock_destino_actual|floatformat:"-6" }}</td>
-            <td class="p-2 font-semibold tabular-nums" data-diferencia>0</td>
+            <td class="p-2 text-right whitespace-nowrap font-semibold tabular-nums">{{ linea.stock_destino_actual|floatformat:"-6g" }}</td>
+            <td class="p-2 text-right font-semibold tabular-nums" data-diferencia>0</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -66,6 +66,12 @@
     const errorObservaciones = document.getElementById('error-observaciones');
     let confirmada = false;
     const rows = [...form.querySelectorAll('[data-recepcion-linea]')];
+    rows.forEach(row => {
+      const input = row.querySelector('[data-cantidad]');
+      if (input.value !== '' && Number.isFinite(Number(input.value))) {
+        input.value = String(Number(input.value));
+      }
+    });
     function actualizar() {
       rows.forEach(row => {
         const cantidad = Number(row.querySelector('[data-cantidad]').value || 0);
@@ -111,8 +117,8 @@
     <h2 class="text-lg font-semibold">Constancia de recepción</h2>
     <p class="mt-1 text-sm">Recibió <strong>{{ transferencia.usuario_recepcion }}</strong> el {{ transferencia.fecha_recepcion|date:"d/m/Y H:i" }}. Movimiento: {% if transferencia.codigo_movimiento %}<a class="text-blue-700 underline dark:text-blue-300" href="{% url 'stock:detalle_movimiento' transferencia.codigo_movimiento %}">{{ transferencia.nro_comprobante }}</a>{% else %}sin movimiento, cantidad recibida cero{% endif %}.</p>
     {% if transferencia.observaciones %}<p class="mt-2 text-sm"><strong>Observaciones:</strong> {{ transferencia.observaciones }}</p>{% endif %}
-    <div class="mt-4 overflow-x-auto"><table class="min-w-[700px] w-full text-left text-sm"><thead class="bg-slate-100 dark:bg-slate-900"><tr><th class="p-2">Artículo</th><th class="p-2">Enviado (unid.)</th><th class="p-2">Recibido (unid.)</th><th class="p-2">Diferencia (unid.)</th></tr></thead><tbody>
-      {% for linea in transferencia.recepcion %}<tr class="border-t border-slate-200 dark:border-slate-700"><td class="p-2">{{ linea.descripcion|default:linea.codigo_articulo }} <span class="text-xs text-slate-500">#{{ linea.id_articulo }}</span></td><td class="p-2">{{ linea.unidades_enviadas }}</td><td class="p-2">{{ linea.unidades_recibidas }}</td><td class="p-2 font-semibold">{{ linea.diferencia_unidades }}</td></tr>{% endfor %}
+    <div class="mt-4 overflow-x-auto"><table class="min-w-[700px] w-full text-left text-sm"><thead class="bg-slate-100 dark:bg-slate-900"><tr><th class="p-2">Artículo</th><th class="p-2 text-right">Enviado (unid.)</th><th class="p-2 text-right">Recibido (unid.)</th><th class="p-2 text-right">Diferencia (unid.)</th></tr></thead><tbody>
+      {% for linea in transferencia.recepcion %}<tr class="border-t border-slate-200 dark:border-slate-700"><td class="p-2">{{ linea.descripcion|default:linea.codigo_articulo }} <span class="text-xs text-slate-500">#{{ linea.id_articulo }}</span></td><td class="p-2 text-right tabular-nums">{{ linea.unidades_enviadas|floatformat:"-6g" }}</td><td class="p-2 text-right tabular-nums">{{ linea.unidades_recibidas|floatformat:"-6g" }}</td><td class="p-2 text-right font-semibold tabular-nums">{{ linea.diferencia_unidades|floatformat:"-6g" }}</td></tr>{% endfor %}
     </tbody></table></div>
   </div>
   {% endif %}
