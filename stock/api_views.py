@@ -279,7 +279,10 @@ def api_ingreso_renglon_add(request):
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
     es = (data.get("ES") or "E").strip().upper()
-    cantidad = float(data.get("Cantidad") or 1)
+    try:
+        cantidad = float(1 if data.get("Cantidad") is None else data["Cantidad"])
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "Cantidad inválida."}, status=400)
     datos = {
         "IDArt": data.get("IDArt"),
         "CodigoArticulo": data.get("CodigoArticulo", ""),
@@ -347,7 +350,10 @@ def api_ingreso_renglon_update(request, orden):
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
     es = (data.get("ES") or "E").strip().upper()
-    cantidad = float(data.get("Cantidad") or 1)
+    try:
+        cantidad = float(1 if data.get("Cantidad") is None else data["Cantidad"])
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "Cantidad inválida."}, status=400)
     datos = {
         "IDArt": data.get("IDArt"),
         "CodigoArticulo": data.get("CodigoArticulo", ""),

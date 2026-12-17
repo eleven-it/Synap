@@ -40,6 +40,12 @@ MOTIVOS_MOVIMIENTO = [
 # Mapa código -> nombre para escribir motivo_movimiento y TipoComp como en VB6 (Motivo.Text).
 MOTIVO_CODIGO_A_NOMBRE = {c: n for c, n in MOTIVOS_MOVIMIENTO}
 
+
+def calcular_diferencia_ajuste(saldo_final: Decimal, saldo_actual: Decimal) -> Tuple[str, Decimal]:
+    """Devuelve dirección y unidades a registrar para dejar el saldo contado."""
+    diferencia = saldo_final - saldo_actual
+    return ("E" if diferencia > 0 else "S", abs(diferencia))
+
 # Esquema mínimo requerido para ingreso de movimientos de stock (tabla -> columnas obligatorias).
 # Si falta una tabla o una columna, no se debe guardar para asegurar consistencia.
 ESQUEMA_INGRESO_MOVIMIENTO: Dict[str, List[str]] = {
@@ -1114,12 +1120,15 @@ def buscar_articulo_por_codigo_exacto(
                    a.Precio1V,
                    a.PNOficial,
                    COALESCE(iva.Alicuota, a.Alicuota, 0) AS Alicuota,
-                   a.Moneda
+                   a.Moneda, a.lote AS lote_articulo, a.serie AS serie_articulo
             FROM articulo a
             LEFT JOIN iva ON iva.id = a.Alicuota
             WHERE (a.id_manual = %s OR CAST(a.IDArt AS CHAR) = %s
                    OR a.NroCodBarra = %s OR a.NroCodBarraF = %s
                    OR a.CodigoArticuloT = %s OR a.CodArtProv = %s)
+            ORDER BY CASE WHEN a.NroCodBarra = %s OR a.NroCodBarraF = %s THEN 0
+                          WHEN a.id_manual = %s THEN 1
+                          WHEN CAST(a.IDArt AS CHAR) = %s THEN 2 ELSE 3 END, a.IDArt
             LIMIT 1
         """
         sql_basic = """
@@ -1131,19 +1140,22 @@ def buscar_articulo_por_codigo_exacto(
                    a.Precio1V,
                    a.PNOficial,
                    COALESCE(iva.Alicuota, a.Alicuota, 0) AS Alicuota,
-                   a.Moneda
+                   a.Moneda, a.lote AS lote_articulo, a.serie AS serie_articulo
             FROM articulo a
             LEFT JOIN iva ON iva.id = a.Alicuota
             WHERE (a.id_manual = %s OR CAST(a.IDArt AS CHAR) = %s
                    OR a.NroCodBarra = %s OR a.CodigoArticuloT = %s)
+            ORDER BY CASE WHEN a.NroCodBarra = %s THEN 0
+                          WHEN a.id_manual = %s THEN 1
+                          WHEN CAST(a.IDArt AS CHAR) = %s THEN 2 ELSE 3 END, a.IDArt
             LIMIT 1
         """
         with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
             try:
-                cursor.execute(sql_ext, [cod] * 6)
+                cursor.execute(sql_ext, [cod] * 10)
             except MySQLdb.ProgrammingError as e:
                 if (e.args and e.args[0] == 1054) or "Unknown column" in str(e):
-                    cursor.execute(sql_basic, [cod, cod, cod, cod])
+                    cursor.execute(sql_basic, [cod] * 7)
                 else:
                     raise
             row = cursor.fetchone()
@@ -1159,6 +1171,8 @@ def buscar_articulo_por_codigo_exacto(
             "PNOficial": to_decimal_or_none(row.get("PNOficial")),
             "Alicuota": to_decimal_or_none(row.get("Alicuota")),
             "Moneda": str_or_default(row.get("Moneda"), "-"),
+            "lote_articulo": row.get("lote_articulo"),
+            "serie_articulo": row.get("serie_articulo"),
         }
         id_art = a.get("IDArt")
         if not id_art:
@@ -1372,7 +1386,8 @@ def buscar_articulos_para_movimiento(
     if not (q or "").strip():
         return []
     try:
-        term = f"%{(q or '').strip()}%"
+        q_clean = (q or "").strip()
+        term = f"%{q_clean}%"
         with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
             cursor.execute("SHOW COLUMNS FROM articulo")
             art_cols = {r["Field"] for r in cursor.fetchall()}
@@ -1385,6 +1400,12 @@ def buscar_articulos_para_movimiento(
                     opt_cols.append(f"NULL AS {col}")
             opt_select = ", ".join(opt_cols)
 
+            search_cols = ["a.NombreArticulo LIKE %s", "a.CodigoArticuloT LIKE %s",
+                           "a.NroCodBarra LIKE %s", "CAST(a.CodigoArticulo AS CHAR) LIKE %s",
+                           "CAST(a.IDArt AS CHAR) LIKE %s", "CAST(a.id_manual AS CHAR) LIKE %s"]
+            for optional_col in ("NroCodBarraF", "CodArtProv"):
+                if optional_col in art_cols:
+                    search_cols.append(f"a.{optional_col} LIKE %s")
             cursor.execute(
                 f"""
                 SELECT a.IDArt,
@@ -1397,12 +1418,14 @@ def buscar_articulos_para_movimiento(
                        a.serie AS serie_articulo
                 FROM articulo a
                 LEFT JOIN iva ON iva.id = a.Alicuota
-                WHERE (a.NombreArticulo LIKE %s OR a.CodigoArticuloT LIKE %s
-                       OR a.NroCodBarra LIKE %s OR CAST(a.CodigoArticulo AS CHAR) LIKE %s)
-                ORDER BY a.NombreArticulo
+                WHERE ({' OR '.join(search_cols)})
+                ORDER BY CASE WHEN a.NroCodBarra = %s THEN 0
+                              WHEN CAST(a.IDArt AS CHAR) = %s THEN 1
+                              WHEN CAST(a.id_manual AS CHAR) = %s THEN 2 ELSE 3 END,
+                         a.NombreArticulo
                 LIMIT %s
                 """,
-                [term, term, term, term, limit],
+                [term] * len(search_cols) + [q_clean, q_clean, q_clean, limit],
             )
             art_rows = cursor.fetchall()
 
@@ -2420,6 +2443,10 @@ def alta_movimiento(
                         return False, None, None, f"Renglón {idx + 1}: artículo inválido.", None
                     try:
                         presentacion = datos_presentacion_articulo(cursor, id_art)
+                        if motivo_num == 2 and (presentacion["lote"] or presentacion["serie"]):
+                            raise PresentacionInvalida(
+                                "El ajuste por saldo final de artículos con lote o serie debe realizarse en Inventario físico para conservar su trazabilidad."
+                            )
                         tipo = str(reng.get("tipo_unidad") or "Unidad").strip().title()
                         factor = factor_presentacion(
                             tipo, presentacion["unidades_display"],
@@ -2428,8 +2455,8 @@ def alta_movimiento(
                             usa_lote=presentacion["lote"], usa_serie=presentacion["serie"],
                         )
                         cantidad_presentacion = Decimal(str(reng.get("Cantidad") or 0))
-                        if not cantidad_presentacion.is_finite() or cantidad_presentacion <= 0:
-                            raise PresentacionInvalida("La cantidad debe ser mayor a cero.")
+                        if not cantidad_presentacion.is_finite() or (cantidad_presentacion < 0 if motivo_num == 2 else cantidad_presentacion <= 0):
+                            raise PresentacionInvalida("El saldo final no puede ser negativo." if motivo_num == 2 else "La cantidad debe ser mayor a cero.")
                         if presentacion["serie"] and cantidad_presentacion != cantidad_presentacion.to_integral_value():
                             raise PresentacionInvalida("La cantidad de un artículo con serie debe ser entera.")
                         if presentacion["lote"] and str(reng.get("ES") or "E").upper() == "S" and not to_int_or_none(reng.get("id_lote")):
@@ -2442,6 +2469,34 @@ def alta_movimiento(
                     except (PresentacionInvalida, ArithmeticError, ValueError) as exc:
                         conn.rollback()
                         return False, None, None, f"Renglón {idx + 1}: {exc}", None
+
+                # En Ajuste, Cantidad es el saldo final contado (en la presentación elegida).
+                # Bloquear el saldo y calcular el delta dentro de esta misma transacción evita
+                # que un cambio entre la carga y la confirmación produzca un saldo equivocado.
+                if motivo_num == 2:
+                    vistos = set()
+                    for idx, reng in enumerate(renglones):
+                        id_art = to_int_or_none(reng.get("IDArt"))
+                        if id_art in vistos:
+                            conn.rollback()
+                            return False, None, None, f"Renglón {idx + 1}: el artículo figura dos veces en el ajuste.", None
+                        vistos.add(id_art)
+                        cursor.execute(
+                            "SELECT saldo FROM stock_deposito WHERE id_articulo = %s AND id_deposito = %s FOR UPDATE",
+                            [id_art, deposito_origen],
+                        )
+                        saldo_row = cursor.fetchone()
+                        saldo_actual = Decimal(str(saldo_row[0] or 0)) if saldo_row else Decimal(0)
+                        es_ajuste, cantidad_ajuste = calcular_diferencia_ajuste(reng["_cantidad_unidades"], saldo_actual)
+                        if cantidad_ajuste == 0:
+                            conn.rollback()
+                            return False, None, None, f"Renglón {idx + 1}: el stock ya coincide con el saldo final contado.", None
+                        factor = reng["_factor_presentacion"]
+                        reng["Cantidad"] = cantidad_ajuste / factor
+                        reng["_cantidad_unidades"] = cantidad_ajuste
+                        reng["ES"] = es_ajuste
+                        reng["entrada"] = cantidad_ajuste if es_ajuste == "E" else Decimal(0)
+                        reng["salida"] = cantidad_ajuste if es_ajuste == "S" else Decimal(0)
 
                 # Valida el número real de series, tomando serie del maestro y no del cliente.
                 err_series = _validar_series_renglones(cursor, id_usuario, renglones, deposito_origen) if procesar_temporales else None
@@ -3035,9 +3090,12 @@ def obtener_movimiento(base_empresa: str, codigo_movimiento: int) -> Optional[Di
     try:
         with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
             cursor.execute(
-                """SELECT * FROM movimiento_stock
-                   WHERE codigo_movimiento = %s
-                     AND UPPER(COALESCE(tipo_comprobante, '')) = 'MSTOCK'""",
+                """SELECT m.*, TRIM(CONCAT(COALESCE(u.nombre_usuario, ''), ' ',
+                                            COALESCE(u.apellido_usuario, ''))) AS nombre_usuario
+                   FROM movimiento_stock m
+                   LEFT JOIN usuarios u ON u.id_usuario = m.id_usuario
+                   WHERE m.codigo_movimiento = %s
+                     AND UPPER(COALESCE(m.tipo_comprobante, '')) = 'MSTOCK'""",
                 [codigo_movimiento],
             )
             row = cursor.fetchone()
@@ -3052,7 +3110,7 @@ def obtener_renglones_movimiento(base_empresa: str, codigo_movimiento: int) -> L
     try:
         with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
             cursor.execute(
-                """SELECT IDArt, CodigoArticulo, Descripcion, Entrada, Salida,
+                """SELECT IDArt, CodigoArticulo, Descripcion, Entrada, Salida, IdUsuario,
                           COALESCE(saldo, 0) AS saldo, CodDeposito, nro_pedi,
                           tipo_unidad, cantidad_dividir, id_lote, serie
                    FROM stock WHERE CodigoMovimiento = %s ORDER BY Orden""",
