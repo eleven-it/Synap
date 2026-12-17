@@ -14227,15 +14227,30 @@ def reporte_mpr_resumen_diario(
                 [fdesde, fhasta],
             )
             env_map = _mapa_agregado_dia(cursor.fetchall() or [])
+            # Producción registrada = cantidad efectiva de partes APROBADOS
+            # (pl.cantidad ya es la aprobada) + ajustes vigentes (Σ delta de
+            # mpr_parte_ajuste, append-only sin estado propio), imputados al día
+            # del parte (p.fecha_produccion). Misma convención que Control de
+            # calidad (services_cc_consolidado.acumular_celdas_cc_por_linea).
             cursor.execute(
                 """
-                SELECT p.fecha_produccion AS d, COALESCE(SUM(pl.cantidad), 0) AS total
-                FROM mpr_parte_linea pl
-                INNER JOIN mpr_parte p ON p.id_mpr_parte = pl.id_mpr_parte
-                WHERE p.fecha_produccion BETWEEN %s AND %s
-                GROUP BY p.fecha_produccion
+                SELECT x.d AS d, COALESCE(SUM(x.total), 0) AS total
+                FROM (
+                    SELECT p.fecha_produccion AS d, pl.cantidad AS total
+                    FROM mpr_parte_linea pl
+                    INNER JOIN mpr_parte p ON p.id_mpr_parte = pl.id_mpr_parte
+                    WHERE p.estado = 'aprobado'
+                      AND p.fecha_produccion BETWEEN %s AND %s
+                    UNION ALL
+                    SELECT p.fecha_produccion AS d, a.delta AS total
+                    FROM mpr_parte_ajuste a
+                    INNER JOIN mpr_parte p ON p.id_mpr_parte = a.id_mpr_parte
+                    WHERE p.estado = 'aprobado'
+                      AND p.fecha_produccion BETWEEN %s AND %s
+                ) x
+                GROUP BY x.d
                 """,
-                [fdesde, fhasta],
+                [fdesde, fhasta, fdesde, fhasta],
             )
             parte_map = _mapa_agregado_dia(cursor.fetchall() or [])
             cursor.execute(
