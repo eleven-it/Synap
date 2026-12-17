@@ -1019,6 +1019,37 @@ def run_mpr_core_tables_mysql(conn) -> Dict[str, Any]:
     }
 
 
+#: Estados de ``mpr_parte`` cuyos renglones completa el backfill legacy de cantidades.
+MPR_BACKFILL_CANTIDADES_ESTADOS: Tuple[str, ...] = ("aprobado",)
+
+
+def backfill_cantidades_parte_linea(cursor, tbl_pl: str, tbl_p: str) -> int:
+    """
+    Backfill legacy ÚNICO y acotado de ``cantidad_declarada`` / ``cantidad_aprobada``.
+
+    Solo completa renglones de partes APROBADOS cuya ``cantidad_declarada`` sigue en el
+    DEFAULT 0 y ``cantidad_aprobada`` en NULL (todavía sin backfill). Los partes móviles o de
+    planilla en borrador/pendiente guardan ``cantidad = 0`` y la cifra real solo en
+    ``cantidad_declarada``: el UPDATE anterior (sin filtro de estado) la pisaba con 0.
+
+    Es una función aparte para que ``manage.py mpr_migrar_multilinea`` pueda verificar su
+    comportamiento real (contra tablas TEMPORARY) antes de tocar producción.
+    Devuelve la cantidad de renglones modificados.
+    """
+    tpl = tbl_pl.replace("`", "``")
+    tp = tbl_p.replace("`", "``")
+    estados = ", ".join(["%s"] * len(MPR_BACKFILL_CANTIDADES_ESTADOS))
+    cursor.execute(
+        "UPDATE `{pl}` pl INNER JOIN `{p}` p ON p.id_mpr_parte = pl.id_mpr_parte "
+        "SET pl.cantidad_declarada = pl.cantidad, pl.cantidad_aprobada = pl.cantidad "
+        "WHERE pl.cantidad_aprobada IS NULL "
+        "AND p.estado IN ({estados}) "
+        "AND pl.cantidad_declarada = 0".format(pl=tpl, p=tp, estados=estados),
+        MPR_BACKFILL_CANTIDADES_ESTADOS,
+    )
+    return int(cursor.rowcount or 0)
+
+
 def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
     """
     Trazabilidad MPR por máquina/línea/operario.
@@ -1034,6 +1065,7 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
 
     applied: List[str] = []
     failed: List[str] = []
+    backfill_rows = 0
     try:
         app_path = Path(apps.get_app_config("mpr").path)
     except LookupError:
@@ -1134,17 +1166,15 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
                 if not columna_existe(cursor, tbl_pl, col):
                     cursor.execute("ALTER TABLE `{}` ADD COLUMN {} {}".format(tpl, col, ddl))
                     _append_migration(applied, failed, True, f"{tbl_pl}.{col}")
-            # Backfill legacy: declarada/aprobada = cantidad
-            cursor.execute(
-                "UPDATE `{}` SET cantidad_declarada = cantidad, cantidad_aprobada = cantidad "
-                "WHERE cantidad_aprobada IS NULL".format(tpl)
-            )
-            if cursor.rowcount:
+            # Backfill legacy ÚNICO y acotado (ver backfill_cantidades_parte_linea).
+            n_bf = backfill_cantidades_parte_linea(cursor, tbl_pl, tbl_p or "mpr_parte")
+            backfill_rows += n_bf
+            if n_bf:
                 _append_migration(
                     applied,
                     failed,
                     True,
-                    f"{tbl_pl}: backfill declarada/aprobada en {cursor.rowcount} línea(s)",
+                    f"{tbl_pl}: backfill declarada/aprobada en {n_bf} línea(s)",
                 )
             # Unicidad incluye máquina (una fila por parte×artículo×operario×máquina)
             if indice_existe(cursor, tbl_pl, "uk_mpr_parte_linea") and not indice_existe(
@@ -1187,6 +1217,8 @@ def run_mpr_maquina_linea_mysql(conn) -> Dict[str, Any]:
         "message": mensaje_final(applied, failed),
         "migrations_applied": applied,
         "migrations_failed": failed,
+        # Renglones tocados por backfill_cantidades_parte_linea (puede quedar comiteado por DDL posterior).
+        "backfill_rows": backfill_rows,
     }
 
 

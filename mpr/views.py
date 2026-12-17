@@ -7244,11 +7244,13 @@ class AjusteParteView(MprLoginRequiredMixin, MprEscritorioVerMixin, View):
             id_operario = int(request.POST.get("id_operario", ""))
             linea_raw = (request.POST.get("id_mpr_linea") or "").strip()
             id_mpr_linea = int(linea_raw) if linea_raw else None
+            if id_mpr_linea is not None and id_mpr_linea <= 0:
+                raise ValueError("línea inválida")
             delta = Decimal(str(request.POST.get("delta", "")).replace(",", "."))
             motivo = (request.POST.get("motivo") or "").strip()
         except (ValueError, TypeError, InvalidOperation):
             messages.error(request, "Datos del ajuste inválidos.")
-            return redirect("mpr:parte_produccion")
+            return self._volver(request, parte_id)
 
         id_usuario = getattr(request.user, "id", 0) or 0
 
@@ -7263,6 +7265,13 @@ class AjusteParteView(MprLoginRequiredMixin, MprEscritorioVerMixin, View):
         except Exception as e:
             messages.error(request, f"Error al registrar ajuste: {e}")
 
+        return self._volver(request, parte_id)
+
+    @staticmethod
+    def _volver(request, parte_id):
+        """Vuelve al detalle del parte si el formulario viene de ahí; si no, a la planilla."""
+        if request.POST.get("volver") == "detalle" and str(parte_id).isdigit():
+            return redirect("mpr:parte_pendiente_detail", id_parte=int(parte_id))
         return redirect("mpr:parte_produccion")
 
 

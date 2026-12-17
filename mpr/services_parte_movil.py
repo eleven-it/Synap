@@ -303,8 +303,30 @@ def detalle_parte_para_aprobacion(
             ln["cantidad_aprobada"] if ln.get("cantidad_aprobada") is not None else decl
         )
         total_declarado += decl
+    ajuste_grupos = []
+    if cab.get("estado") == "aprobado":
+        from mpr.repositories.parte import opciones_linea_ajuste
+
+        vistos = set()
+        for ln in lineas:
+            clave = (ln.get("id_articulo"), ln.get("id_operario"))
+            if None in clave or clave in vistos:
+                continue
+            vistos.add(clave)
+            datos = opciones_linea_ajuste(base, cab["id_parte"], clave[0], clave[1])
+            ajuste_grupos.append({
+                "id_articulo": clave[0],
+                "id_operario": clave[1],
+                "codigo": ln.get("codigo"),
+                "descripcion": ln.get("descripcion"),
+                "operario_nombre": ln.get("operario_nombre"),
+                "opciones": datos["opciones"],
+                "requiere_linea": len(datos["opciones"]) > 1,
+                "sin_linea": datos["sin_linea"],
+            })
     return {
         "cabecera": cab,
+        "ajuste_grupos": ajuste_grupos,
         "turno_nombre": getattr(turno, "nombre", "") if turno else "",
         "lineas": lineas,
         "total_declarado": total_declarado,
