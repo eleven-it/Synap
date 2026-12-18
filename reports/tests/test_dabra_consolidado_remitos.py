@@ -250,6 +250,124 @@ class TestToleranciaSigma(unittest.TestCase):
         self.assertEqual(errs, [])
 
 
+class TestValidacionBrutoAlicuotaExacta(unittest.TestCase):
+    """Bruto validado con IVA exacto por alícuota (imp_alicuota_iva), tolerancia $0,01."""
+
+    # Casos reales DABRA 17/12/2026: PrecioIVAxU a 2 decimales y cantidades grandes.
+    FA_42918 = [
+        ("12", "8204.70", "1722.99"),
+        ("12", "8204.70", "1722.99"),
+        ("48", "5640.60", "1184.53"),
+        ("36", "5640.60", "1184.53"),
+        ("48", "7435.40", "1561.43"),
+        ("12", "7435.40", "1561.43"),
+        ("36", "6922.60", "1453.75"),
+        ("18", "6922.60", "1453.75"),
+        ("6", "5384.20", "1130.68"),
+        ("12", "6922.60", "1453.75"),
+        ("6", "6922.60", "1453.75"),
+        ("6", "6922.60", "1453.75"),
+    ]
+    FA_42933 = [
+        ("288", "6922.60", "1453.75"),
+        ("246", "6922.60", "1453.75"),
+        ("288", "6922.60", "1453.75"),
+        ("42", "8204.70", "1722.99"),
+        ("60", "8204.70", "1722.99"),
+        ("54", "9486.70", "1992.21"),
+        ("36", "6409.80", "1346.06"),
+        ("24", "7179.00", "1507.59"),
+        ("132", "7435.40", "1561.43"),
+        ("42", "8204.70", "1722.99"),
+        ("24", "5384.20", "1130.68"),
+        ("12", "5384.20", "1130.68"),
+        ("102", "6922.60", "1453.75"),
+    ]
+
+    @staticmethod
+    def _lineas(cm, datos, alicuota=Decimal("21.00")):
+        out = []
+        for cant, neto, iva in datos:
+            ln = {
+                "codigo_movimiento": cm,
+                "cantidad": Decimal(cant),
+                "precio_netox_u": Decimal(neto),
+                "precio_ivax_u": Decimal(iva),
+            }
+            if alicuota is not None:
+                ln["imp_alicuota_iva"] = alicuota
+            out.append(ln)
+        return out
+
+    def test_fa_42918_precio_iva_redondeado_pasa(self):
+        lineas = self._lineas(42918, self.FA_42918)
+        # Antes: Σ bruto con PrecioIVAxU = 1635063.888 ≠ 1635063.51 (dif 0,378 > tol 0,24).
+        errs = validar_totales_fa(
+            lineas,
+            Decimal("1689115.20"),
+            Decimal("1635063.51"),
+            Decimal("1351292.16"),
+        )
+        self.assertEqual(errs, [])
+
+    def test_fa_42933_precio_iva_redondeado_pasa(self):
+        lineas = self._lineas(42933, self.FA_42933)
+        # Antes: dif ≈ 3,008 con 1.350 pares.
+        errs = validar_totales_fa(
+            lineas,
+            Decimal("9668593.80"),
+            Decimal("9359198.80"),
+            Decimal("7734875.04"),
+        )
+        self.assertEqual(errs, [])
+
+    def test_casos_reales_sin_alicuota_reproducen_falso_positivo(self):
+        """Sin imp_alicuota_iva (fallback) se mantiene el cálculo previo."""
+        lineas = self._lineas(42918, self.FA_42918, alicuota=None)
+        errs = validar_totales_fa(
+            lineas,
+            Decimal("1689115.20"),
+            Decimal("1635063.51"),
+            Decimal("1351292.16"),
+        )
+        self.assertEqual(len(errs), 1)
+        self.assertIn("Σ bruto líneas descontado", errs[0])
+
+    def test_diferencia_real_de_un_peso_sigue_bloqueando(self):
+        lineas = self._lineas(42918, self.FA_42918)
+        errs = validar_totales_fa(
+            lineas,
+            Decimal("1689115.20"),
+            Decimal("1635062.51"),
+            Decimal("1351292.16"),
+        )
+        self.assertEqual(len(errs), 1)
+        self.assertIn("ImporteVenta", errs[0])
+        self.assertIn("tolerancia 0.01", errs[0])
+
+    def test_linea_faltante_sigue_bloqueando(self):
+        lineas = self._lineas(42933, self.FA_42933)[:-1]
+        errs = validar_totales_fa(
+            lineas,
+            Decimal("9668593.80"),
+            Decimal("9359198.80"),
+            Decimal("7734875.04"),
+        )
+        self.assertEqual(len(errs), 2)
+        self.assertTrue(any("SubTotal1" in e for e in errs))
+        self.assertTrue(any("ImporteVenta" in e for e in errs))
+
+    def test_neto_sigue_controlado_con_alicuota(self):
+        lineas = self._lineas(42918, self.FA_42918)
+        errs = validar_totales_fa(
+            lineas,
+            Decimal("1689215.20"),
+            Decimal("1635063.51"),
+            Decimal("1351292.16"),
+        )
+        self.assertTrue(any("SubTotal1" in e for e in errs))
+
+
 class TestGetDabraConsolidadoRemitosMocked(unittest.TestCase):
     def setUp(self):
         self.mock_cm = MagicMock()
@@ -515,18 +633,19 @@ class TestGetDabraConsolidadoRemitosMocked(unittest.TestCase):
             ("CodArtProv",),
             ("categoria_nombre",),
         ]
-        # Σ bruto 242.004 vs ImporteVenta 242.02 (dentro de $0,05). El residuo va a la 2.ª línea.
+        # Σ bruto 242.004 vs ImporteVenta 242.01 (dentro de $0,01 con alícuota exacta).
+        # El residuo va a la 2.ª línea.
         filas_sql = [
             (
                 15744, "0008-00015744", "FA", "2026-09-15", "x", "2026-09-25",
-                Decimal("200"), Decimal("200"), Decimal("242.02"),
+                Decimal("200"), Decimal("200"), Decimal("242.01"),
                 1, Decimal("1"), Decimal("121"), Decimal("100"), Decimal("21"),
                 Decimal("0"), Decimal("0"), Decimal("21"),
                 "Art A", "950058-01 T110", None,
             ),
             (
                 15744, "0008-00015744", "FA", "2026-09-15", "x", "2026-09-25",
-                Decimal("200"), Decimal("200"), Decimal("242.02"),
+                Decimal("200"), Decimal("200"), Decimal("242.01"),
                 2, Decimal("1"), Decimal("121"), Decimal("100"), Decimal("21.004"),
                 Decimal("0"), Decimal("0"), Decimal("21"),
                 "Art B", "950058-02 T120", None,
@@ -551,9 +670,9 @@ class TestGetDabraConsolidadoRemitosMocked(unittest.TestCase):
         self.assertEqual(out["errores"], [])
         self.assertEqual(len(out["filas"]), 2)
         self.assertEqual(f"{out['filas'][0]['importe_iva']:.2f}", "21.00")
-        self.assertEqual(f"{out['filas'][1]['importe_iva']:.2f}", "21.02")
+        self.assertEqual(f"{out['filas'][1]['importe_iva']:.2f}", "21.01")
         suma = sum(f["importe"] + f["importe_iva"] for f in out["filas"])
-        self.assertEqual(f"{suma:.2f}", "242.02")
+        self.assertEqual(f"{suma:.2f}", "242.01")
 
     @patch("reports.services.dabra_consolidado_remitos.get_mysql_pool")
     def test_excluye_fa_con_nc_vinculada(self, mock_pool):
