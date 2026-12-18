@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -358,3 +359,108 @@ class TestTrazabilidadReportesAuditoriaYUi(SimpleTestCase):
         self.assertIn("+ 2da días ant.", tpl)
         self.assertIn("seg2da_ant_", tpl)
         self.assertIn("no tiene parte aprobado el {{ fecha_str }}", tpl)
+
+
+class _AncestrosModal2daAntParser(HTMLParser):
+    """Recorre el HTML renderizado y registra si el modal 2da días ant. quedó dentro de la section Alpine."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.pila = []
+        self.modal_encontrado = False
+        self.modal_dentro_section = False
+        self.modal_dentro_form = False
+        self.boton_dentro_section = False
+
+    def _revisar(self, tag, attrs):
+        a = dict(attrs)
+        if "data-btn-2da-ant" in a:
+            self.boton_dentro_section = any(
+                t == "section" and (x.get("x-data") or "").startswith("clasificacionProduccion(")
+                for t, x in self.pila
+            ) or (tag == "section")
+        if a.get("aria-labelledby") == "titulo-modal-2da-ant":
+            self.modal_encontrado = True
+            self.modal_dentro_section = any(
+                t == "section" and (x.get("x-data") or "").startswith("clasificacionProduccion(")
+                for t, x in self.pila
+            )
+            self.modal_dentro_form = any(t == "form" for t, _ in self.pila)
+
+    def handle_starttag(self, tag, attrs):
+        self._revisar(tag, attrs)
+        if tag not in self.VOID:
+            self.pila.append((tag, dict(attrs)))
+
+    def handle_startendtag(self, tag, attrs):
+        self._revisar(tag, attrs)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.pila) - 1, -1, -1):
+            if self.pila[i][0] == tag:
+                del self.pila[i:]
+                break
+
+
+class TestModal2daDiasAnterioresDentroDeAlpine(SimpleTestCase):
+    """El modal «+ 2da días ant.» debe ser descendiente de section[x-data="clasificacionProduccion()"].
+
+    Si queda fuera (p. ej. por un </div> que cierra antes la section al renderizar la página completa
+    con base_mpr/base_app), Alpine evalúa modal2daAnt fuera del componente y tira
+    «ReferenceError: modal2daAnt is not defined», por lo que el botón no abre nada.
+    """
+
+    def _render(self):
+        from django.contrib.sessions.backends.db import SessionStore
+        from django.template.loader import render_to_string
+
+        opcion = {
+            "id_operario": OP_TEJEDOR, "operario_nombre": "Tejedor prueba",
+            "id_mpr_turno": TURNO_M, "turno_nombre": "Mañana",
+            "id_mpr_linea": LINEA_1, "linea_nombre": "Fila 1",
+            "fecha_parte_str": "16/12/2026", "cantidad_parte": 54,
+            "cantidad_docenas": 4, "cantidad_pares": 6,
+        }
+        bloque = {
+            "id_articulo": ART, "codigo_manual": "A1", "descripcion": "Media prueba",
+            "filas": [{
+                "id_articulo": ART, "id_operario": None, "id_mpr_turno": None, "id_mpr_linea": None,
+                "operario_nombre": "Sin operario en el parte", "turno_nombre": "—", "linea_nombre": "—",
+                "fabricado": Decimal("0"), "huerfano": True, "editable_2da_scrap": False,
+                "clasificado_segunda": 0, "clasificado_scrap": 0, "borrador_segunda": 0, "borrador_scrap": 0,
+            }],
+            "huerfano": True, "tiene_operarios": False, "solo_lectura": False,
+            "saldo_produccion": 174.0, "saldo_produccion_docenas": 14, "saldo_produccion_pares": 6,
+            "semi_mostrar": 0, "semi_mostrar_docenas": 0, "semi_mostrar_pares": 0, "ini_semi_input": 0,
+            "borrador_2da_anteriores": [], "tejedores_anteriores": [opcion],
+        }
+        ctx = {
+            "bloques": [bloque], "tejedores_anteriores_map": {str(ART): [opcion]},
+            "filas_vacio": False, "hay_filas_editables": True, "requiere_fecha": False,
+            "fecha_str": "17/12/2026", "fecha_hoy": "18/12/2026", "confirmadas_ocultas": 0,
+            "bloqueos": [], "unidades_por_docena_clasificacion": 12, "clasificacion_feedback": None,
+            "url_registrar": "#", "cc_solicitud": "x", "titulo_pantalla": "Control de calidad",
+            "aviso_borrador": "",
+        }
+        req = RequestFactory().get("/mpr/tablero-produccion/clasificacion-produccion/?fecha=17/12/2026")
+        req.session = SessionStore()
+        req.session["user"] = {"id_usuario": ID_USUARIO, "nombre": "x", "usuario": "x"}
+        req.user = {"email": "x", "nombre": "x", "is_authenticated": True}
+        return render_to_string("mpr/clasificacion_produccion.html", ctx, request=req)
+
+    def test_modal_2da_ant_es_descendiente_de_section_alpine(self):
+        html = self._render()
+        # Página completa con el layout base (el bug solo se manifiesta con la base renderizada).
+        self.assertIn("<html", html.lower())
+        self.assertIn('data-btn-2da-ant="%s"' % ART, html)
+        p = _AncestrosModal2daAntParser()
+        p.feed(html)
+        self.assertTrue(p.modal_encontrado, "No se encontró el modal de 2da días anteriores")
+        self.assertTrue(p.boton_dentro_section)
+        self.assertTrue(
+            p.modal_dentro_section,
+            "El modal «+ 2da días ant.» quedó fuera de section[x-data=\"clasificacionProduccion()\"]",
+        )
+        self.assertFalse(p.modal_dentro_form, "El modal no debe quedar dentro del formulario de CC")
