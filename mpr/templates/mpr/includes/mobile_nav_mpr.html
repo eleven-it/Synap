@@ -18,6 +18,14 @@
             <span class="material-icons text-xl" aria-hidden="true">inventory_2</span>
             <span>Inventario</span>
         </a>
+        {% if current == 'resumen' or mostrar_resumen_diario_movil %}
+        <a href="{% url 'mpr:reportes' %}?grupo=produccion&amp;reporte=resumen_diario&amp;presentacion={{ modo_presentacion|default:'docenas' }}"
+           class="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2 text-[11px] font-semibold transition-colors {% if current == 'resumen' %}bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200{% else %}text-gray-500 hover:bg-gray-50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200{% endif %}"
+           {% if current == 'resumen' %}aria-current="page"{% endif %}>
+            <span class="material-icons text-xl" aria-hidden="true">calendar_month</span>
+            <span>Resumen</span>
+        </a>
+        {% endif %}
         {% if mostrar_parte_movil %}
         <a href="{% url 'mpr:parte_movil_operario' %}"
            class="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-2 text-[11px] font-semibold text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200">

@@ -344,3 +344,11 @@ docker exec Synap_app python manage.py test \
 - [TRANSICIONES_LOTE.md](TRANSICIONES_LOTE.md) — ledger `mpr_transicion_lote`
 - [DISENO_ARMADO_TABLERO_PCP.md](DISENO_ARMADO_TABLERO_PCP.md) — armado pack (terminado)
   stock_fisico_post_CC,             # Semi + 2da + Scrap (NO Producción)
+
+## Resumen diario en la PWA móvil
+
+- **Acceso:** en el inicio móvil (`/core/dashboard/`, solo `request.is_mobile`) aparece la card **Resumen diario** con el mismo estilo que la card Inventario, y en el menú hamburguesa móvil, dentro de **Producción (MPR) → Reportes**, el ítem **Resumen diario**. Ambos apuntan a `/mpr/reportes/?grupo=produccion&reporte=resumen_diario`.
+- **Permisos:** la card se muestra a quien ve Tablero KPIs / Inventario (`mpr.ver` o admin) y también a quien tiene «Reportes MPR» en su menú efectivo (`mpr.ver` o `mpr.reportes`). El ítem de hamburguesa se agrega solo si el menú efectivo ya incluye «Reportes MPR». La vista exige lo mismo que el hub: `mpr.ver` OR `mpr.reportes` (`MprReportesVerMixin`).
+- **Vista:** en móvil `ReportesMPRView` usa `mpr/templates/mpr/mobile/resumen_diario.html` solo para el Resumen diario; reutiliza `reporte_mpr_resumen_diario` (solo partes aprobados + ajustes `mpr_parte_ajuste`), `_agrupar_resumen_por_mes` y `_agrupar_resumen_por_anio`. Muestra totales diarios en docenas/pares, meses colapsables con subtotal mensual, «Subtotal Año AAAA» cuando el rango cruza más de un año y «Total general». Selector Desde/Hasta con fechas `dd/mm/aaaa` visibles, toggle Docenas/Pares, descarga CSV con la misma estructura que escritorio y enlace «Inicio» a `/core/dashboard/`.
+- **Escritorio:** sin cambios (hub `mpr/reportes.html` y menú de escritorio iguales).
+- **Tests:** `mpr/tests/test_pwa_resumen_diario_mobile.py`.

@@ -29,6 +29,26 @@ def pedidos_menu_desde_apps(apps_menu: List[Dict[str, Any]]) -> Dict[str, str]:
     return urls
 
 
+def resumen_diario_mpr_visible_en_pwa(apps_menu: List[Dict[str, Any]], show_mpr: bool) -> bool:
+    """Card «Resumen diario» del inicio PWA.
+
+    Visible para quien ve Tablero KPIs / Inventario (show_mpr: mpr.ver o admin)
+    y también para quien tiene el ítem «Reportes MPR» en su menú efectivo
+    (mpr.ver o mpr.reportes). Es el mismo criterio de permisos que exige la
+    vista /mpr/reportes/ (mpr.ver OR mpr.reportes).
+    """
+    if show_mpr:
+        return True
+    for app in apps_menu or []:
+        if app.get("id") != "mpr":
+            continue
+        for seccion in app.get("submenus") or []:
+            for item in seccion.get("items") or []:
+                if item.get("menu_item_id") in ("mpr_rep_reportes", "mpr_rep_resumen_diario"):
+                    return True
+    return False
+
+
 def get_dashboard_home_visibility(user, apps_menu: List[Dict[str, Any]]) -> Dict[str, bool]:
     """
     Tarjetas del inicio (/core/dashboard/) alineadas con permisos reales de Reports.
@@ -54,6 +74,7 @@ def get_dashboard_home_visibility(user, apps_menu: List[Dict[str, Any]]) -> Dict
         "show_reports": show_reports,
         "show_workspace": show_reports,
         "show_mpr": show_mpr,
+        "show_mpr_resumen_diario": resumen_diario_mpr_visible_en_pwa(apps_menu, show_mpr),
     }
 
 
