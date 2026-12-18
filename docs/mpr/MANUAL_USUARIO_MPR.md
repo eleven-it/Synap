@@ -337,7 +337,7 @@ Distribuir lo del **Parte** (y eventual extra en Producción) entre **Semi elabo
 1. Elija **Fecha** → **Cargar grilla**. En la barra puede **buscar** artículo, alternar **Solo pendiente** / **Ver roster** y **Docenas | Pares**.
 2. Cada bloque es un **artículo del día**. Arriba van los que tienen **turno y operario** en el parte (o CC ya cargado); al final, los que solo tienen saldo en Producción sin parte.
 3. **Saldo producción** es el saldo vivo del depósito, en **docenas y pares enteros** (sin decimales). No usa el parte como tope.
-4. **Semi elaborado** es uno por artículo. **2da** y **Desperdicio** van por operario + turno, **una sola casilla** cada uno. Si ya hay CC confirmado, esa casilla se muestra rellena en solo lectura y **no** se puede agregar más desde esta pantalla (correcciones por movimiento de stock). Si aún no hay confirmado, la casilla editable arranca en **0**.
+4. **Semi elaborado** es uno por artículo. Si ya hay Semi confirmado en el día y queda saldo en Producción, lo confirmado se muestra en solo lectura y debajo se habilita **+ Agregar Semi** para registrar una carga adicional trazable en el mismo día. **2da** y **Desperdicio** van por operario + turno + línea del parte. Si un tejedor no tiene parte aprobado ese día pero fabricó en días anteriores, usá **+ 2da días ant.** en el artículo para elegir el tejedor/turno/línea del parte origen y confirmar en el modal.
 5. Al abrir, los casilleros de carga nueva arrancan en **0** (el parte no se copia a Semi).
 6. **Buscar artículo** es predictivo: al tipear se filtra la grilla en vivo.
 7. Si Semi + 2da + desperdicio **nuevos** superan el saldo de producción, el bloque se marca en rojo hasta corregir.

@@ -305,7 +305,8 @@ def crear_o_actualizar_parte_movil(
                 estado_norm = "pendiente"
             cursor.execute(
                 """SELECT 1 FROM mpr_transicion_lote WHERE fecha_produccion = %s
-                   AND id_mpr_turno = %s AND id_operario = %s LIMIT 1""",
+                   AND id_mpr_turno = %s AND id_operario = %s
+                   AND COALESCE(cantidad_extra, 0) < cantidad LIMIT 1""",
                 [fecha_produccion, id_mpr_turno, id_operario],
             )
             if cursor.fetchone():

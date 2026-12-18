@@ -180,7 +180,8 @@ def desglose_cc_confirmado_por_celda_fecha(
             f"""
             SELECT tl.id_articulo, tl.id_operario, tl.id_mpr_turno, tl.id_mpr_linea,
                    tl.tipo_destino, MAX(tl.operario_nombre) AS operario_nombre,
-                   MAX(ln.nombre) AS linea_nombre, COALESCE(SUM(tl.cantidad), 0) AS total
+                   MAX(ln.nombre) AS linea_nombre, COALESCE(SUM(tl.cantidad), 0) AS total,
+                   COALESCE(SUM(COALESCE(tl.cantidad_extra, 0)), 0) AS total_extra
             FROM mpr_transicion_lote tl
             LEFT JOIN mpr_linea ln ON ln.id_mpr_linea = tl.id_mpr_linea
             WHERE tl.fecha_produccion = %s
@@ -197,8 +198,9 @@ def desglose_cc_confirmado_por_celda_fecha(
         resultado: Dict[ClaveCeldaCC, Dict[str, Any]] = {}
         for row in cur.fetchall() or []:
             if not isinstance(row, dict):
-                row = dict(zip(("id_articulo", "id_operario", "id_mpr_turno", "id_mpr_linea",
-                                "tipo_destino", "operario_nombre", "linea_nombre", "total"), row))
+                cols = ("id_articulo", "id_operario", "id_mpr_turno", "id_mpr_linea",
+                        "tipo_destino", "operario_nombre", "linea_nombre", "total", "total_extra")
+                row = dict(zip(cols[:len(row)], row))
             aid = to_int_or_none(row.get("id_articulo"))
             oid = to_int_or_none(row.get("id_operario"))
             tid = to_int_or_none(row.get("id_mpr_turno"))
@@ -211,6 +213,7 @@ def desglose_cc_confirmado_por_celda_fecha(
                     "semi": Decimal("0"),
                     "segunda": Decimal("0"),
                     "scrap": Decimal("0"),
+                    "segunda_extra": Decimal("0"),
                     "operario_nombre": "-",
                     "linea_nombre": "",
                 },
@@ -225,6 +228,8 @@ def desglose_cc_confirmado_por_celda_fecha(
             )
             if campo:
                 entry[campo] += to_decimal_or_none(row.get("total")) or Decimal("0")
+                if campo == "segunda":
+                    entry["segunda_extra"] += to_decimal_or_none(row.get("total_extra")) or Decimal("0")
         return resultado
 
     if cursor is not None:
@@ -446,6 +451,7 @@ def turnos_con_control_calidad(base_empresa: str, fecha: date) -> set[int]:
             FROM mpr_transicion_lote
             WHERE fecha_produccion = %s
               AND id_mpr_turno IS NOT NULL
+              AND COALESCE(cantidad_extra, 0) < cantidad
               AND (
                     tipo_destino IN ('2daSeleccion', 'Scrap')
                     OR (
@@ -463,7 +469,11 @@ def turnos_con_control_calidad(base_empresa: str, fecha: date) -> set[int]:
 
 
 def fecha_tiene_control_calidad(base_empresa: str, fecha: date) -> bool:
-    """True si existe al menos un registro en mpr_transicion_lote para la fecha."""
+    """True si existe CC asociado al parte de esa fecha (2da/scrap del día o Semi histórico con operario).
+
+    Semi consolidado (id_operario IS NULL) y 2da imputada contra días anteriores
+    (cantidad_extra >= cantidad) no bloquean la carga/edición del parte de esa fecha.
+    """
     base = (base_empresa or "").strip()
     if not base or fecha is None:
         return False
@@ -472,6 +482,13 @@ def fecha_tiene_control_calidad(base_empresa: str, fecha: date) -> bool:
             """
             SELECT 1 FROM mpr_transicion_lote
             WHERE fecha_produccion = %s
+              AND COALESCE(cantidad_extra, 0) < cantidad
+              AND (
+                    tipo_destino IN ('2daSeleccion', 'Scrap')
+                    OR (
+                        tipo_destino = 'SemiElaborado' AND id_operario IS NOT NULL
+                    )
+              )
             LIMIT 1
             """,
             [fecha],
@@ -570,6 +587,7 @@ def operario_tiene_control_calidad_fecha_turno(
             WHERE fecha_produccion = %s
               AND id_mpr_turno = %s
               AND id_operario = %s
+              AND COALESCE(cantidad_extra, 0) < cantidad
             LIMIT 1
             """,
             [f_prod, tid, oid],
@@ -598,6 +616,7 @@ def set_operarios_con_cc_en_rango(
               AND fecha_produccion <= %s
               AND id_operario IS NOT NULL
               AND id_mpr_turno IS NOT NULL
+              AND COALESCE(cantidad_extra, 0) < cantidad
             """,
             [f_desde, f_hasta],
         )
