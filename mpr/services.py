@@ -14320,6 +14320,250 @@ def reporte_mpr_resumen_diario(
     }
 
 
+def reporte_mpr_compras_medias_semi(
+    base_empresa: str,
+    fecha_desde: Optional[Any] = None,
+    fecha_hasta: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Ingresos diarios de compras / fasón de medias directo al depósito Semi elaborado.
+
+    Incluye exclusivamente:
+    1) Remitos de entrada de proveedor (stock.Tipo = 'Proveedor' y
+       stock.TipoComp = 'Remito Entrada') al depósito configurado con
+       tipo_mpr = 'SemiElaborado'.
+    2) Movimientos internos de entrada de fasón/terceros al mismo depósito
+       (movimiento_stock.motivo_movimiento = 'Mov. Interno Entrada',
+       anulado = 'No', detalle LIKE 'INGRESO%'), misma regla que
+       fetch_fason_tejeduria_por_articulo_mes.
+
+    Excluye transferencias desde Producción, ajustes de stock sin detalle y
+    reclasificaciones internas menores. Las cantidades en stock.Entrada
+    corresponden a pares (artículos 1Par sin conversión de pack).
+    """
+    vacio: Dict[str, Any] = {
+        "kpis": {
+            "pares_compra": 0,
+            "dias_con_ingresos": 0,
+            "comprobantes": 0,
+            "pares_remito": 0,
+            "pares_fason": 0,
+        },
+        "dias": [],
+        "totales": {
+            "pares_compra": 0,
+            "comprobantes": 0,
+            "pares_remito": 0,
+            "pares_fason": 0,
+        },
+        "deposito_semi": None,
+    }
+    if not (base_empresa or "").strip():
+        return vacio
+
+    from mpr.reportes_transicion_lote_sql import (
+        FASON_DETALLE_LIKE_PREFIX,
+        FASON_MOTIVO_MOVIMIENTO,
+        FASON_MOVIMIENTO_ANULADO_NO,
+        FASON_STOCK_TIPO_COMP,
+    )
+
+    fdesde, fhasta = _periodo_reporte_mpr(fecha_desde, fecha_hasta)
+    por_dia: Dict[date, Dict[str, Any]] = {}
+    id_deposito_semi: Optional[int] = None
+
+    def _acumular(
+        d_raw: Any,
+        total_raw: Any,
+        origen_raw: Any,
+        nro_comp_raw: Any,
+        prefijo_comp: str,
+        cod_mov_raw: Any,
+        es_remito: bool,
+    ) -> None:
+        d = _to_date_obj(d_raw)
+        if d is None:
+            return
+        cant = int(round(float(total_raw or 0)))
+        if cant <= 0:
+            return
+        bucket = por_dia.setdefault(
+            d,
+            {
+                "pares_compra": 0,
+                "pares_remito": 0,
+                "pares_fason": 0,
+                "origenes": [],
+                "comprobantes": [],
+                "cod_movs": set(),
+            },
+        )
+        cod_mov_key = (prefijo_comp, str(cod_mov_raw or "").strip(), str(nro_comp_raw or "").strip())
+        if cod_mov_raw is not None and cod_mov_key in bucket["cod_movs"]:
+            return
+        bucket["cod_movs"].add(cod_mov_key)
+        bucket["pares_compra"] += cant
+        if es_remito:
+            bucket["pares_remito"] += cant
+        else:
+            bucket["pares_fason"] += cant
+        origen = str(origen_raw or "").strip()
+        if origen and origen not in bucket["origenes"]:
+            bucket["origenes"].append(origen)
+        nro = str(nro_comp_raw or "").strip()
+        etiqueta_comp = f"{prefijo_comp} {nro}".strip() if nro else prefijo_comp
+        if etiqueta_comp and etiqueta_comp not in bucket["comprobantes"]:
+            bucket["comprobantes"].append(etiqueta_comp)
+
+    try:
+        with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+            id_deposito_semi = _get_deposito_por_tipo_mpr(
+                base_empresa, TIPO_MPR_SEMI_ELABORADO, cursor=cursor
+            )
+            if id_deposito_semi is None:
+                return vacio
+
+            # 1) Remitos de entrada de proveedor directo al depósito SemiElaborado
+            cursor.execute(
+                """
+                SELECT DATE(s.Fecha) AS d,
+                       s.NroComprobante AS nro_comprobante,
+                       s.CodigoMovimiento AS codigo_movimiento,
+                       COALESCE(
+                           NULLIF(TRIM(p.Nombre), ''),
+                           CONCAT('Proveedor ', COALESCE(s.CodigoCP, ''))
+                       ) AS origen,
+                       COALESCE(SUM(s.Entrada), 0) AS total
+                FROM stock s
+                LEFT JOIN proveedor p ON p.Codigo = s.CodigoCP
+                WHERE s.CodDeposito = %s
+                  AND s.Entrada > 0
+                  AND COALESCE(s.Anulado, 'No') <> 'Si'
+                  AND s.Tipo = 'Proveedor'
+                  AND s.TipoComp = 'Remito Entrada'
+                  AND DATE(s.Fecha) BETWEEN %s AND %s
+                GROUP BY DATE(s.Fecha),
+                         s.NroComprobante,
+                         s.CodigoMovimiento,
+                         COALESCE(
+                             NULLIF(TRIM(p.Nombre), ''),
+                             CONCAT('Proveedor ', COALESCE(s.CodigoCP, ''))
+                         )
+                ORDER BY d, s.CodigoMovimiento
+                """,
+                [id_deposito_semi, fdesde, fhasta],
+            )
+            for row in cursor.fetchall() or []:
+                _acumular(
+                    row.get("d"),
+                    row.get("total"),
+                    row.get("origen"),
+                    row.get("nro_comprobante"),
+                    "Remito",
+                    row.get("codigo_movimiento"),
+                    True,
+                )
+
+            # 2) Movimientos internos de entrada de fasón/terceros al depósito SemiElaborado
+            cursor.execute(
+                """
+                SELECT DATE(ms.fecha) AS d,
+                       COALESCE(NULLIF(TRIM(ms.nro_comprobante), ''), s.NroComprobante) AS nro_comprobante,
+                       ms.codigo_movimiento AS codigo_movimiento,
+                       TRIM(COALESCE(ms.detalle, '')) AS origen,
+                       COALESCE(SUM(s.Entrada), 0) AS total
+                FROM movimiento_stock ms
+                INNER JOIN stock s
+                        ON s.CodigoMovimiento = ms.codigo_movimiento
+                       AND s.TipoComp = %s
+                       AND s.CodDeposito = %s
+                       AND s.Entrada > 0
+                       AND COALESCE(s.Anulado, 'No') <> 'Si'
+                WHERE ms.motivo_movimiento = %s
+                  AND ms.deposito_destino = %s
+                  AND COALESCE(ms.anulado, 'No') = %s
+                  AND ms.detalle LIKE %s
+                  AND DATE(ms.fecha) BETWEEN %s AND %s
+                GROUP BY DATE(ms.fecha),
+                         COALESCE(NULLIF(TRIM(ms.nro_comprobante), ''), s.NroComprobante),
+                         ms.codigo_movimiento,
+                         TRIM(COALESCE(ms.detalle, ''))
+                ORDER BY d, ms.codigo_movimiento
+                """,
+                [
+                    FASON_STOCK_TIPO_COMP,
+                    id_deposito_semi,
+                    FASON_MOTIVO_MOVIMIENTO,
+                    id_deposito_semi,
+                    FASON_MOVIMIENTO_ANULADO_NO,
+                    FASON_DETALLE_LIKE_PREFIX,
+                    fdesde,
+                    fhasta,
+                ],
+            )
+            for row in cursor.fetchall() or []:
+                _acumular(
+                    row.get("d"),
+                    row.get("total"),
+                    row.get("origen"),
+                    row.get("nro_comprobante"),
+                    "Mov. Interno",
+                    row.get("codigo_movimiento"),
+                    False,
+                )
+    except Exception as exc:
+        logger.warning(
+            "reporte_mpr_compras_medias_semi %s: %s", base_empresa, exc, exc_info=True
+        )
+        return vacio
+
+    dias_out: List[Dict[str, Any]] = []
+    tot_pares = 0
+    tot_comp = 0
+    tot_remito = 0
+    tot_fason = 0
+    for d in sorted(por_dia.keys()):
+        b = por_dia[d]
+        cant = int(b["pares_compra"])
+        if cant <= 0:
+            continue
+        n_comp = len(b["cod_movs"])
+        dias_out.append(
+            {
+                "fecha": d,
+                "fecha_iso": d.isoformat(),
+                "fecha_display": d.strftime("%d/%m/%Y"),
+                "pares_compra": cant,
+                "pares_remito": int(b["pares_remito"]),
+                "pares_fason": int(b["pares_fason"]),
+                "origen_display": " · ".join(b["origenes"]) if b["origenes"] else "Sin detalle",
+                "comprobante_display": ", ".join(b["comprobantes"]),
+                "comprobantes": n_comp,
+            }
+        )
+        tot_pares += cant
+        tot_comp += n_comp
+        tot_remito += int(b["pares_remito"])
+        tot_fason += int(b["pares_fason"])
+
+    return {
+        "kpis": {
+            "pares_compra": int(tot_pares),
+            "dias_con_ingresos": len(dias_out),
+            "comprobantes": int(tot_comp),
+            "pares_remito": int(tot_remito),
+            "pares_fason": int(tot_fason),
+        },
+        "dias": dias_out,
+        "totales": {
+            "pares_compra": int(tot_pares),
+            "comprobantes": int(tot_comp),
+            "pares_remito": int(tot_remito),
+            "pares_fason": int(tot_fason),
+        },
+        "deposito_semi": id_deposito_semi,
+    }
+
+
 def reporte_mpr_operario_parte(
     base_empresa: str,
     fecha_desde: Optional[Any] = None,

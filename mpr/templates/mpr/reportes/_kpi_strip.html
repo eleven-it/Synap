@@ -10,6 +10,19 @@
         <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Días con producción</span>
         <span class="text-sm font-bold tabular-nums text-white">{{ kpis.dias_con_parte|default:0 }}</span>
     </span>
+    {% elif grupo == "produccion" and reporte == "compras_medias_semi" %}
+    <span class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-900/30 px-2.5">
+        <span class="text-[10px] font-semibold uppercase tracking-wide text-sky-300">Ingresos a Semi</span>
+        <span class="text-sm font-bold tabular-nums text-sky-100">{{ kpis.pares_compra_display|default:kpis.pares_compra|default:0 }}</span>
+    </span>
+    <span class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-900/70 px-2.5">
+        <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Días con ingresos</span>
+        <span class="text-sm font-bold tabular-nums text-white">{{ kpis.dias_con_ingresos|default:0 }}</span>
+    </span>
+    <span class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-900/70 px-2.5">
+        <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Comprobantes</span>
+        <span class="text-sm font-bold tabular-nums text-white">{{ kpis.comprobantes|default:0 }}</span>
+    </span>
     {% elif grupo == "produccion" and reporte == "operario" %}
     <span class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-900/70 px-2.5">
         <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Planta</span>

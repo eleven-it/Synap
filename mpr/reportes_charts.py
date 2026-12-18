@@ -34,6 +34,8 @@ def build_charts_produccion(
     """Devuelve payload JSON-serializable para Chart.js o None si no aplica."""
     if reporte == "resumen_diario":
         return _chart_resumen_diario(reporte_ctx.get("dias") or [])
+    if reporte == "compras_medias_semi":
+        return _chart_compras_medias_semi(reporte_ctx.get("dias") or [])
     if reporte == "operario":
         return _chart_operario(reporte_ctx.get("filas") or [])
     if reporte == "cadena":
@@ -59,6 +61,27 @@ def _chart_resumen_diario(dias: List[Dict[str, Any]]) -> Optional[Dict[str, Any]
                 "color": "#059669",
                 "labels": [str(d.get("fecha_display") or "") for d in con_datos],
                 "values": [int(d.get("parte") or 0) for d in con_datos],
+            }
+        ],
+    }
+
+
+def _chart_compras_medias_semi(dias: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    con_datos = [d for d in (dias or []) if int(d.get("pares_compra") or 0) > 0]
+    if not con_datos:
+        return None
+    return {
+        "reporte": "compras_medias_semi",
+        "blocks": [
+            {
+                "id": "compras-medias-semi",
+                "kind": "line",
+                "title": "Compras / Fasón a Semi por día",
+                "subtitle": "Ingresos de proveedor y fasón directo a Semi elaborado (pares)",
+                "serie_label": "Ingresos a Semi",
+                "color": "#0284c7",
+                "labels": [str(d.get("fecha_display") or "") for d in con_datos],
+                "values": [int(d.get("pares_compra") or 0) for d in con_datos],
             }
         ],
     }
