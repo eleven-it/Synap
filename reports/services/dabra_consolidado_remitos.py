@@ -180,6 +180,18 @@ def calcular_tolerancia_bruto(n_lineas: int) -> Decimal:
     return max(Decimal("0.05"), Decimal("0.02") * Decimal(n))
 
 
+# Tolerancia Σ bruto cuando el bruto se recalcula con la alícuota exacta por línea.
+TOLERANCIA_BRUTO_ALICUOTA = Decimal("0.01")
+
+
+def _alicuota_linea(linea: Dict[str, Any]) -> Optional[Decimal]:
+    """Alícuota IVA (%) de la línea; None si no viene o no es numérica."""
+    raw = linea.get("imp_alicuota_iva")
+    if raw is None:
+        return None
+    return to_decimal_or_none(raw)
+
+
 def cerrar_iva_ultima_linea(
     importes: Sequence[Decimal],
     ivas: Sequence[Decimal],
@@ -252,19 +264,32 @@ def validar_totales_fa(
         return errores
     sum_neto = Decimal("0")
     sum_bruto = Decimal("0")
-    for ln in lineas:
+    sum_bruto_alic = Decimal("0")
+    alicuotas = [_alicuota_linea(ln) for ln in lineas]
+    # Con alícuota en todas las líneas se usa el IVA exacto (como AdministraNET:
+    # IVA = neto descontado × alícuota, redondeado a 2 decimales). ``PrecioIVAxU``
+    # puede venir a 2 decimales y, con cantidades grandes, amplifica el redondeo.
+    usa_alicuota = all(a is not None for a in alicuotas)
+    for ln, alic in zip(lineas, alicuotas):
         cant = _dec(ln.get("cantidad"))
         neto_u = _dec(ln.get("precio_netox_u"))
         iva_u = _dec(ln.get("precio_ivax_u"))
         sum_neto += cant * neto_u
         sum_bruto += cant * (neto_u + iva_u)
+        if usa_alicuota:
+            sum_bruto_alic += cant * neto_u * (Decimal("1") + alic / Decimal("100"))
     cab_neto = _dec(subtotal1)
     cab_bruto = _dec(importe_venta)
     factor_desc = factor_descuento_cabecera(subtotal1, subtotal_desc)
-    sum_bruto_desc = sum_bruto * factor_desc
     n = len(lineas)
     tol_neto = calcular_tolerancia(n)
-    tol_bruto = calcular_tolerancia_bruto(n)
+    if usa_alicuota:
+        sum_bruto_desc = _q2(sum_bruto_alic * factor_desc)
+        tol_bruto = TOLERANCIA_BRUTO_ALICUOTA
+    else:
+        # Fallback: sin alícuota por línea se mantiene el cálculo previo.
+        sum_bruto_desc = sum_bruto * factor_desc
+        tol_bruto = calcular_tolerancia_bruto(n)
     if abs(sum_neto - cab_neto) > tol_neto:
         errores.append(
             f"FA {lineas[0].get('codigo_movimiento')}: Σ neto líneas ({sum_neto}) "
@@ -577,6 +602,7 @@ def get_dabra_consolidado_remitos(
                 "cantidad": ln.get("Cantidad"),
                 "precio_netox_u": ln.get("PrecioNetoxU"),
                 "precio_ivax_u": ln.get("PrecioIVAxU"),
+                "imp_alicuota_iva": ln.get("imp_alicuota_iva"),
             }
             for ln in raw_lineas
         ]
