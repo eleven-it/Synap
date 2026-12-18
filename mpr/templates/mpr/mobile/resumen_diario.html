@@ -27,6 +27,18 @@
         </div>
     </header>
 
+    {# Navegación rápida entre Fabricación propia y Compras a Semi #}
+    <div class="mb-3 grid grid-cols-2 gap-1.5 rounded-xl bg-gray-100 p-1 dark:bg-gray-800" role="tablist" aria-label="Reportes diarios de producción">
+        <span aria-current="page"
+              class="flex min-h-10 items-center justify-center rounded-lg bg-white px-2 text-xs font-bold text-purple-700 shadow-sm dark:bg-gray-700 dark:text-purple-300">
+            Fabricación propia
+        </span>
+        <a href="{% url 'mpr:reportes' %}?grupo=produccion&amp;reporte=compras_medias_semi&amp;desde={{ fecha_desde_iso }}&amp;hasta={{ fecha_hasta_iso }}&amp;presentacion={{ modo_presentacion|default:'docenas' }}"
+           class="flex min-h-10 items-center justify-center rounded-lg px-2 text-xs font-semibold text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+            Compras / Fasón
+        </a>
+    </div>
+
     {# Selector de rango Desde/Hasta + presentación + CSV #}
     <form method="get" action="{% url 'mpr:reportes' %}"
           class="mb-4 space-y-3 rounded-2xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800"

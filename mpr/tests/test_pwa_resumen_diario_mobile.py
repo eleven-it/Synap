@@ -11,6 +11,7 @@ from django.test import RequestFactory, SimpleTestCase
 from django.urls import reverse
 
 from core.pwa_nivel_a import (
+    MPR_MENU_ITEM_COMPRAS_MEDIAS_SEMI_PWA,
     MPR_MENU_ITEM_RESUMEN_DIARIO_PWA,
     filtrar_apps_menu_para_pwa_movil,
     filtrar_submenus_mpr_para_pwa_movil,
@@ -73,7 +74,7 @@ class TestMenuHamburguesaPwa(SimpleTestCase):
     def test_resumen_diario_si_menu_tiene_reportes(self):
         out = filtrar_submenus_mpr_para_pwa_movil(_menu_mpr()[0]["submenus"])
         ids = {i["menu_item_id"] for s in out for i in s["items"]}
-        self.assertEqual(ids, {"mpr_prod_kpis", "mpr_prod_inventario", MPR_MENU_ITEM_RESUMEN_DIARIO_PWA})
+        self.assertEqual(ids, {"mpr_prod_kpis", "mpr_prod_inventario", MPR_MENU_ITEM_RESUMEN_DIARIO_PWA, MPR_MENU_ITEM_COMPRAS_MEDIAS_SEMI_PWA})
         item = next(i for s in out for i in s["items"] if i["menu_item_id"] == MPR_MENU_ITEM_RESUMEN_DIARIO_PWA)
         self.assertEqual(item["label"], "Resumen diario")
         self.assertEqual(item["url"], "/mpr/reportes/?grupo=produccion&reporte=resumen_diario")
@@ -86,7 +87,7 @@ class TestMenuHamburguesaPwa(SimpleTestCase):
     def test_solo_reportes_ve_resumen_en_hamburguesa(self):
         out = filtrar_submenus_mpr_para_pwa_movil(_menu_mpr(con_kpis=False)[0]["submenus"])
         ids = {i["menu_item_id"] for s in out for i in s["items"]}
-        self.assertEqual(ids, {MPR_MENU_ITEM_RESUMEN_DIARIO_PWA})
+        self.assertEqual(ids, {MPR_MENU_ITEM_RESUMEN_DIARIO_PWA, MPR_MENU_ITEM_COMPRAS_MEDIAS_SEMI_PWA})
 
     @patch("core.pwa_nivel_a.usuario_tiene_mpr_en_menu", return_value=True)
     @patch("core.pwa_nivel_a.usuario_tiene_ecom_en_menu", return_value=False)

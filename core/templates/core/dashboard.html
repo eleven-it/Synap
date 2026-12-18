@@ -264,7 +264,7 @@
   </section>
   {% endif %}
 
-  {% if show_reports or show_workspace or show_mpr or show_mpr_resumen_diario or apps_menu %}
+  {% if show_reports or show_workspace or show_mpr or show_mpr_resumen_diario or show_mpr_compras_medias_semi or apps_menu %}
   <!-- Secondary Cards Grid -->
   <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
 
@@ -313,6 +313,33 @@
           </p>
           <span class="cta-button inline-flex items-center gap-1.5 text-violet-600 dark:text-violet-400 font-semibold text-sm">
             {% trans "Ver resumen diario" %}
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if request.is_mobile and show_mpr_compras_medias_semi %}
+    <!-- Compras de medias a Semi MPR Card (solo móvil / PWA) -->
+    <a href="{% url 'mpr:reportes' %}?grupo=produccion&amp;reporte=compras_medias_semi" class="action-card card-mpr rounded-2xl p-5 sm:p-6 group fade-in-up fade-in-up-delay-2 min-h-[44px]">
+      <div class="flex items-start gap-4">
+        <div class="icon-container flex-shrink-0 w-12 h-12 rounded-xl bg-gradient-to-br from-sky-500 to-sky-600 flex items-center justify-center shadow-lg shadow-sky-500/30">
+          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7h11v10H3V7zm11 3h4l3 3v4h-7v-7zM6 19a2 2 0 100-4 2 2 0 000 4zm11 0a2 2 0 100-4 2 2 0 000 4z"/>
+          </svg>
+        </div>
+        <div class="flex-1 min-w-0">
+          <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-1">
+            {% trans "Compras / Fasón a Semi" %}
+          </h3>
+          <p class="text-sm text-gray-500 dark:text-gray-400 mb-3 leading-snug">
+            {% trans "Ingresos de proveedor y fasón directo a Semi elaborado, por día en docenas." %}
+          </p>
+          <span class="cta-button inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 font-semibold text-sm">
+            {% trans "Ver compras / fasón a Semi" %}
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
             </svg>

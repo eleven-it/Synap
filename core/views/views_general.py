@@ -44,7 +44,11 @@ def resumen_diario_mpr_visible_en_pwa(apps_menu: List[Dict[str, Any]], show_mpr:
             continue
         for seccion in app.get("submenus") or []:
             for item in seccion.get("items") or []:
-                if item.get("menu_item_id") in ("mpr_rep_reportes", "mpr_rep_resumen_diario"):
+                if item.get("menu_item_id") in (
+                    "mpr_rep_reportes",
+                    "mpr_rep_resumen_diario",
+                    "mpr_rep_compras_medias_semi",
+                ):
                     return True
     return False
 
@@ -75,6 +79,7 @@ def get_dashboard_home_visibility(user, apps_menu: List[Dict[str, Any]]) -> Dict
         "show_workspace": show_reports,
         "show_mpr": show_mpr,
         "show_mpr_resumen_diario": resumen_diario_mpr_visible_en_pwa(apps_menu, show_mpr),
+        "show_mpr_compras_medias_semi": resumen_diario_mpr_visible_en_pwa(apps_menu, show_mpr),
     }
 
 
