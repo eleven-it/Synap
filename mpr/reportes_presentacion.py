@@ -37,6 +37,9 @@ CAMPOS_CANTIDAD: Set[str] = {
     "semi",
     "segunda",
     "scrap",
+    "pares_compra",
+    "pares_remito",
+    "pares_fason",
 }
 
 

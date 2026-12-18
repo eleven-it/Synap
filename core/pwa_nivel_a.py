@@ -64,8 +64,9 @@ PWA_MPR_MENU_ITEM_IDS = frozenset({"mpr_prod_kpis", "mpr_prod_inventario"})
 
 # Ítem de menú del hub de reportes MPR (permiso mpr.ver o mpr.reportes).
 MPR_MENU_ITEM_REPORTES = "mpr_rep_reportes"
-# Ítem sintético solo móvil: Resumen diario de producción.
+# Ítems sintéticos solo móvil: Resumen diario y Compras de medias a Semi.
 MPR_MENU_ITEM_RESUMEN_DIARIO_PWA = "mpr_rep_resumen_diario"
+MPR_MENU_ITEM_COMPRAS_MEDIAS_SEMI_PWA = "mpr_rep_compras_medias_semi"
 
 # Deep links PWA MPR.
 PWA_MPR_DEEP_LINKS = (
@@ -289,7 +290,13 @@ def filtrar_submenus_mpr_para_pwa_movil(
                         "url": f"{url_reportes}{sep}grupo=produccion&reporte=resumen_diario",
                         "icon": "calendar_month",
                         "menu_item_id": MPR_MENU_ITEM_RESUMEN_DIARIO_PWA,
-                    }
+                    },
+                    {
+                        "label": "Compras / Fasón a Semi",
+                        "url": f"{url_reportes}{sep}grupo=produccion&reporte=compras_medias_semi",
+                        "icon": "local_shipping",
+                        "menu_item_id": MPR_MENU_ITEM_COMPRAS_MEDIAS_SEMI_PWA,
+                    },
                 ],
             }
         )

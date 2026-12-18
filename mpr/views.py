@@ -139,6 +139,7 @@ from .services import (
     reporte_mpr_stock,
     reporte_mpr_bajo_minimo,
     reporte_mpr_resumen_diario,
+    reporte_mpr_compras_medias_semi,
     reporte_mpr_operario_parte,
     reporte_mpr_cadena_pipeline,
     reporte_mpr_pendiente_componentes,
@@ -4430,6 +4431,75 @@ def _agrupar_resumen_por_anio(
     return anios
 
 
+def _agrupar_compras_semi_por_mes(dias: List[Dict[str, Any]], modo: str) -> List[Dict[str, Any]]:
+    """Agrupa compras de medias a Semi por Año/Mes con subtotal mensual."""
+    from mpr.reportes_presentacion import formatear_cantidad_reporte
+
+    grupos: List[Dict[str, Any]] = []
+    actual: Optional[Dict[str, Any]] = None
+    for d in dias:
+        if int(d.get("pares_compra") or 0) <= 0:
+            continue
+        f = d.get("fecha")
+        anio = getattr(f, "year", 0)
+        mes = getattr(f, "month", 0)
+        if actual is None or actual["anio"] != anio or actual["mes"] != mes:
+            etiqueta = f"{_MESES_ES_LARGO[mes]} {anio}" if 1 <= mes <= 12 else str(anio)
+            actual = {"anio": anio, "mes": mes, "mes_label": etiqueta, "dias": [], "subtotal": 0}
+            grupos.append(actual)
+        actual["dias"].append(d)
+        actual["subtotal"] += int(d.get("pares_compra") or 0)
+    for g in grupos:
+        g["subtotal_display"] = formatear_cantidad_reporte(g["subtotal"], modo)
+    return grupos
+
+
+def _filas_csv_compras_medias_semi(context: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Filas CSV de Compras de medias a Semi con la misma estructura que la tabla.
+
+    Día → Subtotal mes → (Subtotal año si abarca más de un año) → Total general.
+    """
+    anios = context.get("anios_resumen") or []
+    varios = bool(context.get("resumen_varios_anios"))
+    filas: List[Dict[str, Any]] = []
+    if not anios:
+        return filas
+    for a in anios:
+        for m in a.get("meses") or []:
+            for d in m.get("dias") or []:
+                filas.append({
+                    "fecha_display": d.get("fecha_display"),
+                    "origen_display": d.get("origen_display") or "",
+                    "comprobante_display": d.get("comprobante_display") or "",
+                    "pares_compra": d.get("pares_compra"),
+                    "pares_compra_display": d.get("pares_compra_display", d.get("pares_compra")),
+                })
+            filas.append({
+                "fecha_display": f"Subtotal {m.get('mes_label')}",
+                "origen_display": "",
+                "comprobante_display": "",
+                "pares_compra": m.get("subtotal"),
+                "pares_compra_display": m.get("subtotal_display", m.get("subtotal")),
+            })
+        if varios:
+            filas.append({
+                "fecha_display": f"Subtotal {a.get('anio_label')}",
+                "origen_display": "",
+                "comprobante_display": "",
+                "pares_compra": a.get("subtotal"),
+                "pares_compra_display": a.get("subtotal_display", a.get("subtotal")),
+            })
+    totales = context.get("totales") or {}
+    filas.append({
+        "fecha_display": "Total general",
+        "origen_display": "",
+        "comprobante_display": "",
+        "pares_compra": totales.get("pares_compra", 0),
+        "pares_compra_display": totales.get("pares_compra_display", totales.get("pares_compra", 0)),
+    })
+    return filas
+
+
 def _filas_csv_resumen_diario(context: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Filas CSV del Resumen diario con la misma estructura que la tabla.
 
@@ -4486,13 +4556,18 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
             grupo, reporte = resolver_grupo_reporte(
                 {k: self.request.GET.get(k, "") for k in self.request.GET}
             )
-            if grupo == "produccion" and reporte == "resumen_diario":
+            if grupo == "produccion" and reporte in ("resumen_diario", "compras_medias_semi"):
                 from django.template import TemplateDoesNotExist
                 from django.template.loader import get_template
 
+                tpl_movil = (
+                    "mpr/mobile/resumen_diario.html"
+                    if reporte == "resumen_diario"
+                    else "mpr/mobile/compras_medias_semi.html"
+                )
                 try:
-                    get_template("mpr/mobile/resumen_diario.html")
-                    return ["mpr/mobile/resumen_diario.html"]
+                    get_template(tpl_movil)
+                    return [tpl_movil]
                 except TemplateDoesNotExist:
                     pass
         return [self.template_name]
@@ -4575,6 +4650,8 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
             return HttpResponse("Exportación no disponible para este reporte.", status=400)
         if grupo == "produccion" and reporte == "resumen_diario":
             filas = _filas_csv_resumen_diario(context)
+        elif grupo == "produccion" and reporte == "compras_medias_semi":
+            filas = _filas_csv_compras_medias_semi(context)
         else:
             filas = context.get("filas") or context.get("dias") or []
         nombre = f"{titulo.replace(' ', '_').lower()}.csv"
@@ -4660,6 +4737,13 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
             dias = data.get("dias") or []
             totales = data.get("totales") or {}
             filas = dias
+        elif grupo == "produccion" and reporte == "compras_medias_semi":
+            data = reporte_mpr_compras_medias_semi(base_empresa, fd_iso, fh_iso)
+            kpis = data.get("kpis") or {}
+            dias = data.get("dias") or []
+            totales = data.get("totales") or {}
+            filas = dias
+            context["deposito_semi_configurado"] = data.get("deposito_semi") is not None
         elif grupo == "produccion" and reporte == "operario":
             data = reporte_mpr_operario_parte(base_empresa, fd_iso, fh_iso)
             kpis = data.get("kpis") or {}
@@ -5033,6 +5117,14 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
         context.update(reporte_ctx)
         if grupo == "produccion" and reporte == "resumen_diario":
             meses_resumen = _agrupar_resumen_por_mes(
+                context.get("dias") or [], modo_presentacion
+            )
+            anios_resumen = _agrupar_resumen_por_anio(meses_resumen, modo_presentacion)
+            context["meses_resumen"] = meses_resumen
+            context["anios_resumen"] = anios_resumen
+            context["resumen_varios_anios"] = len(anios_resumen) > 1
+        elif grupo == "produccion" and reporte == "compras_medias_semi":
+            meses_resumen = _agrupar_compras_semi_por_mes(
                 context.get("dias") or [], modo_presentacion
             )
             anios_resumen = _agrupar_resumen_por_anio(meses_resumen, modo_presentacion)
