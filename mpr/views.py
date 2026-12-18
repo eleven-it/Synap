@@ -4471,6 +4471,29 @@ class ReportesMPRView(MprLoginRequiredMixin, MprReportesVerMixin, TemplateView):
 
     template_name = "mpr/reportes.html"
 
+    def get_template_names(self):
+        """En móvil/PWA el Resumen diario usa la pantalla mobile dedicada.
+
+        Solo aplica al Resumen diario (reporte por defecto del hub); el resto de
+        los reportes conserva la plantilla de escritorio.
+        """
+        from mpr.reportes_hub import resolver_grupo_reporte
+
+        if getattr(self.request, "is_mobile", False):
+            grupo, reporte = resolver_grupo_reporte(
+                {k: self.request.GET.get(k, "") for k in self.request.GET}
+            )
+            if grupo == "produccion" and reporte == "resumen_diario":
+                from django.template import TemplateDoesNotExist
+                from django.template.loader import get_template
+
+                try:
+                    get_template("mpr/mobile/resumen_diario.html")
+                    return ["mpr/mobile/resumen_diario.html"]
+                except TemplateDoesNotExist:
+                    pass
+        return [self.template_name]
+
     def get(self, request, *args, **kwargs):
         base_empresa = _get_base_empresa(request)
         if not base_empresa:

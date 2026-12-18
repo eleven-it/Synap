@@ -62,10 +62,16 @@ PWA_ECOM_DEEP_LINKS = (
 # Submenús MPR accesibles en Nivel A (tablero KPIs e inventario móvil).
 PWA_MPR_MENU_ITEM_IDS = frozenset({"mpr_prod_kpis", "mpr_prod_inventario"})
 
+# Ítem de menú del hub de reportes MPR (permiso mpr.ver o mpr.reportes).
+MPR_MENU_ITEM_REPORTES = "mpr_rep_reportes"
+# Ítem sintético solo móvil: Resumen diario de producción.
+MPR_MENU_ITEM_RESUMEN_DIARIO_PWA = "mpr_rep_resumen_diario"
+
 # Deep links PWA MPR.
 PWA_MPR_DEEP_LINKS = (
     "/mpr/",
     "/mpr/inventario/",
+    "/mpr/reportes/",
 )
 
 
@@ -250,9 +256,19 @@ def filtrar_submenus_ventas_pedidos_para_pwa_movil(
 def filtrar_submenus_mpr_para_pwa_movil(
     submenus: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Deja solo tablero KPIs e inventario del sidebar MPR en móvil."""
+    """Deja solo tablero KPIs e inventario del sidebar MPR en móvil.
+
+    Además agrega «Resumen diario» (pantalla mobile del reporte de producción)
+    únicamente si el menú efectivo del usuario ya incluye «Reportes MPR», es
+    decir, si tiene mpr.ver o mpr.reportes (mismos permisos que exige la vista
+    /mpr/reportes/).
+    """
     resultado: List[Dict[str, Any]] = []
+    url_reportes: Optional[str] = None
     for seccion in submenus or []:
+        for item in seccion.get("items") or []:
+            if item.get("menu_item_id") == MPR_MENU_ITEM_REPORTES and item.get("url"):
+                url_reportes = item["url"]
         items = [
             item
             for item in seccion.get("items") or []
@@ -262,6 +278,21 @@ def filtrar_submenus_mpr_para_pwa_movil(
             copia = dict(seccion)
             copia["items"] = items
             resultado.append(copia)
+    if url_reportes:
+        sep = "&" if "?" in url_reportes else "?"
+        resultado.append(
+            {
+                "seccion": "Reportes",
+                "items": [
+                    {
+                        "label": "Resumen diario",
+                        "url": f"{url_reportes}{sep}grupo=produccion&reporte=resumen_diario",
+                        "icon": "calendar_month",
+                        "menu_item_id": MPR_MENU_ITEM_RESUMEN_DIARIO_PWA,
+                    }
+                ],
+            }
+        )
     return resultado
 
 
