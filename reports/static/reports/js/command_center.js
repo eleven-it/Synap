@@ -64,8 +64,10 @@
   let existenciasSearchBound = false;
   let comercialDetail = null;
   let comercialDetailData = null;
+  let comercialDetailRequest = 0;
   let stockDetail = null;
   let stockDetailData = null;
+  let stockDetailRequest = 0;
   let genericV45Detail = null;
   let genericV45DetailData = null;
   let comercialSearchTimer = null;
@@ -83,16 +85,18 @@
     if (value == null || value === "") return "—";
     if (
       key === "subtotal_desc" || key === "importe" || key === "venta" ||
-      key === "costo" || key === "rentabilidad" ||
+      key === "costo" || key === "rentabilidad" || key === "precio_venta" ||
+      key === "precio_costo" || key === "utilidad" ||
       key === "bo_importe" ||
       key.endsWith("_importe") ||
       (typeof value === "number" && (key.includes("monto") || key.includes("importe")))
     ) {
       return fmtMoney.format(Number(value));
     }
-    if (typeof value === "number" && (key.includes("qty") || key.includes("stock") || key === "disponible" || key === "oc_pendiente" || key === "cantidad")) {
+    if (typeof value === "number" && (key.includes("qty") || key.includes("stock") || key === "disponible" || key === "oc_pendiente" || key === "cantidad" || key === "cantidad_fisica" || key === "comprobantes")) {
       return fmtNum.format(Number(value));
     }
+    if (key === "descuento_pct" && typeof value === "number") return `${fmtNum.format(Number(value))} %`;
     return escHtml(String(value));
   }
 
@@ -158,6 +162,7 @@
     const total = data.total_registros ?? 0;
     let sumTxt = `${total} registro(s)`;
     if (data.total_monto != null) sumTxt += ` · Total ${totalFormatter(data.total_monto)}`;
+    if (data.total_cantidad != null) sumTxt += ` · ${data.cantidad_modo === "peso" ? "Kg" : "Unidades"} ${fmtNum.format(Number(data.total_cantidad))}`;
     const summaryEl = el("cc-detail-summary");
     if (summaryEl) summaryEl.textContent = sumTxt;
 
@@ -197,11 +202,12 @@
         .map((row) => {
           const cells = columns
             .map((c) => {
-              const wrapText = c.key === "nombre_cliente" || c.key === "articulo";
+              const wrapText = ["nombre_cliente", "articulo", "cliente", "vendedor", "proveedor", "etiqueta"].includes(c.key);
               const cls = wrapText
-                ? "max-w-[12rem] break-words px-2 py-1.5 text-sm sm:max-w-[16rem]"
-                : "whitespace-nowrap px-2 py-1.5 text-sm tabular-nums";
-              return `<td class="${cls}">${formatTabularCell(c.key, row[c.key])}</td>`;
+                ? "max-w-[11rem] truncate px-2 py-1.5 text-sm sm:max-w-[15rem]"
+                : "whitespace-nowrap px-2 py-1.5 text-right text-sm tabular-nums";
+              const title = wrapText ? ` title="${escHtml(row[c.key] ?? "")}"` : "";
+              return `<td class="${cls}"${title}>${formatTabularCell(c.key, row[c.key])}</td>`;
             })
             .join("");
           return `<tr class="border-b border-slate-100 dark:border-slate-800">${cells}</tr>`;
@@ -248,6 +254,9 @@
     genericV45Detail = null;
     genericV45DetailData = null;
     el("cc-v45-order")?.classList.remove("hidden");
+    el("cc-comercial-vista")?.classList.add("hidden");
+    el("cc-cantidad-modo")?.classList.add("hidden");
+    if (el("cc-v45-export")) el("cc-v45-export").textContent = "CSV de esta página";
     for (const id of ["cc-v45-view", "cc-v45-group", "cc-v45-chart-mode", "cc-v45-visual"]) {
       el(id)?.classList.add("hidden");
     }
@@ -356,6 +365,8 @@
     const total = data.total_registros ?? 0;
     let sumTxt = `${total} registro(s)`;
     if (data.total_monto != null) sumTxt += ` · Total ${fmtMoney.format(data.total_monto)}`;
+    if (data.total_comprobantes != null) sumTxt += ` · Comprobantes ${fmtNum.format(Number(data.total_comprobantes))}`;
+    if (data.cantidad_fisica_disponible && data.total_cantidad != null) sumTxt += ` · ${data.cantidad_modo === "peso" ? "Kg" : "Unidades"} ${fmtNum.format(Number(data.total_cantidad))}`;
     if (data.meta?.alcance) sumTxt += ` · ${data.meta.alcance}`;
     if (data.meta?.notas_semanticas?.length) sumTxt += ` · ${data.meta.notas_semanticas.join(" ")}`;
     const summaryEl = el("cc-detail-summary");
@@ -374,11 +385,15 @@
       return;
     }
     const keys = Object.keys(filas[0]);
+    const keyLabel = (key) => key === "cantidad_fisica"
+      ? (data.cantidad_modo === "peso" ? "Kg" : "Unidades")
+      : key.replace(/_/g, " ");
     const cellText = (key, value) => {
       if (value == null || value === "") return "—";
       if (typeof value === "number" && (key.includes("monto") || key.includes("importe") || key === "subtotal_desc")) {
         return fmtMoney.format(value);
       }
+      if (typeof value === "number" && (key === "cantidad_fisica" || key === "comprobantes")) return fmtNum.format(value);
       return String(value);
     };
     if (cards) {
@@ -387,7 +402,7 @@
           <dl class="grid grid-cols-2 gap-x-3 gap-y-2">
             ${keys.map((key) => `
               <div class="min-w-0 ${/nombre|descripcion|articulo|cliente/i.test(key) ? "col-span-2" : ""}">
-                <dt class="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">${escHtml(key.replace(/_/g, " "))}</dt>
+                <dt class="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">${escHtml(keyLabel(key))}</dt>
                 <dd class="break-words text-sm font-medium tabular-nums text-slate-800 dark:text-slate-100">${escHtml(cellText(key, row[key]))}</dd>
               </div>`).join("")}
           </dl>
@@ -398,7 +413,7 @@
       keys
         .map(
           (k) =>
-            `<th scope="col" class="px-2 py-2 text-[10px] font-semibold uppercase tracking-wide">${escHtml(k.replace(/_/g, " "))}</th>`,
+            `<th scope="col" class="px-2 py-2 text-[10px] font-semibold uppercase tracking-wide">${escHtml(keyLabel(k))}</th>`,
         )
         .join("") +
       "</tr>";
@@ -413,7 +428,7 @@
               const cls = wrap
                 ? "max-w-[12rem] break-words px-2 py-1.5 text-sm"
                 : "whitespace-nowrap px-2 py-1.5 text-sm tabular-nums";
-              return `<td class="${cls}">${escHtml(v)}</td>`;
+              return `<td class="${cls}" title="${escHtml(v)}">${escHtml(v)}</td>`;
             })
             .join("") +
           "</tr>"
@@ -1141,7 +1156,7 @@
         const rows = [
           ["Ventas netas", m("ventas_netas")],
           ["Rentabilidad", k.rentabilidad == null ? "Sin permiso de costos" : m("rentabilidad")],
-          ["Margen %", k.margen_porcentaje == null ? "Sin permiso de costos" : `${k.margen_porcentaje} %`],
+          ["Margen sobre ventas %", k.margen_porcentaje == null ? "Sin permiso de costos" : `${k.margen_porcentaje} %`],
           ["Ticket promedio", m("ticket_promedio")],
           ["Presupuestos", n("presupuestos")],
           ["Monto presupuestos", m("monto_presupuestos")],
@@ -1235,7 +1250,10 @@
         ];
       },
       afterMetrics: (a) => renderStockV45Charts(a),
-      details: [{ label: "Existencias", urlKey: "existencias" }],
+      details: [
+        { label: "Existencias", urlKey: "existencias" },
+        { label: "Lotes próximos a vencer", urlKey: "stock_v45", vista: "lotes_proximos_vencer" },
+      ],
     },
     {
       key: "compras",
@@ -2046,7 +2064,7 @@
     const fields = [
       ["Ventas netas", "ventas_netas", "money"],
       ["Rentabilidad", "rentabilidad", "money"],
-      ["Margen", "margen_porcentaje", "percent"],
+      ["Margen sobre ventas", "margen_porcentaje", "percent"],
       ["Ticket promedio", "ticket_promedio", "money"],
       ["Presupuestos", "presupuestos", "count"],
       ["Monto presupuestos", "monto_presupuestos", "money"],
@@ -2636,11 +2654,25 @@
     { key: "cantidad", label: "Cantidad" }, { key: "venta", label: "Venta" },
     { key: "costo", label: "Costo" }, { key: "rentabilidad", label: "Rentabilidad" },
   ];
+  const V45_PROFIT_GROUP_COLUMNS = [
+    { key: "etiqueta", label: "Grupo" }, { key: "cantidad", label: "Cantidad" },
+    { key: "venta", label: "Venta artículos" }, { key: "costo", label: "Costo" },
+    { key: "rentabilidad", label: "Utilidad" },
+  ];
+  const V45_EXTENDED_COLUMNS = [
+    { key: "fecha", label: "Fecha" }, { key: "articulo", label: "Artículo" },
+    { key: "rubro", label: "Rubro" }, { key: "cliente", label: "Cliente" },
+    { key: "categoria_iva", label: "Cat. IVA" }, { key: "cantidad", label: "Unidades" },
+    { key: "vendedor", label: "Vendedor" }, { key: "precio_venta", label: "Precio venta" },
+    { key: "precio_costo", label: "Precio costo" }, { key: "descuento_pct", label: "% Desc" },
+    { key: "provincia", label: "Provincia" }, { key: "proveedor", label: "Proveedor" },
+    { key: "utilidad", label: "Utilidad" },
+  ];
 
   function comercialCardHtml(row) {
-    const title = escHtml(row.cliente || row.articulo || "Sin descripción");
+    const title = escHtml(row.etiqueta || row.cliente || row.articulo || "Sin descripción");
     const code = escHtml(row.numero || row.codigo_articulo || "");
-    const amount = row.importe ?? row.rentabilidad;
+    const amount = row.importe ?? row.rentabilidad ?? row.utilidad;
     return `<article class="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/50">
       <div class="flex justify-between gap-2"><strong class="min-w-0 break-words text-sm">${title}</strong><span class="shrink-0 text-sm font-semibold tabular-nums">${formatTabularCell("importe", amount)}</span></div>
       <p class="mt-1 text-xs text-slate-500">${escHtml(row.fecha)} · ${escHtml(row.tipo_comprobante)} · ${code}</p>
@@ -2652,6 +2684,14 @@
   const STOCK_LIMIT_KEYS = new Set(["bajo_minimo", "punto_pedido", "sobre_maximo"]);
 
   function stockColumns(kpi) {
+    if (kpi === "lotes_proximos_vencer") return [
+      { key: "estado", label: "Estado" }, { key: "vencimiento", label: "Vencimiento" },
+      { key: "articulo", label: "Artículo" }, { key: "lote", label: "Lote" },
+      { key: "deposito", label: "Depósito" }, { key: "proveedor_origen", label: "Proveedor origen" },
+      { key: "compra_ingreso", label: "Compra / ingreso" }, { key: "fecha_ingreso", label: "Fecha ingreso" },
+      { key: "dias_al_vencimiento", label: "Días al vencimiento" },
+      { key: "stock_lote", label: "Stock lote" },
+    ];
     const value = { key: STOCK_COST_KEYS.has(kpi) ? "importe" : "cantidad", label: STOCK_COST_KEYS.has(kpi) ? "Importe" : "Cantidad" };
     if (STOCK_MOVEMENT_KEYS.has(kpi)) return [
       { key: "fecha", label: "Fecha" }, { key: "documento", label: "Comprobante" },
@@ -2671,6 +2711,9 @@
   }
 
   function stockCardHtml(row) {
+    if (stockDetail?.kpi === "lotes_proximos_vencer") return `<article class="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/50">
+      <strong class="text-sm">${escHtml(row.articulo || "Sin artículo")}</strong><p class="mt-1 text-xs">${escHtml(row.estado)} · ${escHtml(row.lote)} · ${escHtml(row.deposito)}</p>
+      <p class="mt-1 text-xs">${escHtml(row.proveedor_origen)} · ${fmtNum.format(Number(row.stock_lote || 0))}</p></article>`;
     const cost = STOCK_COST_KEYS.has(stockDetail?.kpi);
     const metric = cost ? fmtMoney.format(row.importe) : fmtNum.format(row.importe);
     const context = STOCK_MOVEMENT_KEYS.has(stockDetail?.kpi)
@@ -2684,6 +2727,7 @@
 
   async function loadStockDetail() {
     if (!stockDetail) return;
+    const requestId = ++stockDetailRequest;
     const base = (cfg.detailUrls || {}).stock_v45;
     if (!base) return;
     const term = (el("cc-v45-search")?.value || "").trim();
@@ -2691,15 +2735,20 @@
       kpi: stockDetail.kpi, limit: "100", offset: String(stockDetail.offset),
       orden: el("cc-v45-order")?.value || "fecha_desc",
     };
-    if (term.length >= 2) extra.busqueda = term;
+    if (term) extra.busqueda = term;
     el("cc-detail-summary").textContent = "Cargando detalle…";
     el("cc-detail-error")?.classList.add("hidden");
     try {
       const data = await fetchJson(`${base}?${buildQuery(extra)}`);
-      if (!stockDetail || stockDetail.kpi !== extra.kpi || stockDetail.offset !== Number(extra.offset)) return;
+      if (requestId !== stockDetailRequest || !stockDetail || stockDetail.kpi !== extra.kpi || stockDetail.offset !== Number(extra.offset)) return;
       stockDetailData = data;
+      if (data.disponible === false) {
+        el("cc-detail-summary").textContent = "Detalle no disponible: faltan tablas de lotes en esta empresa.";
+        return;
+      }
       const cost = STOCK_COST_KEYS.has(stockDetail.kpi);
-      const shown = cost ? data : { ...data, filas: data.filas.map((row) => ({ ...row, cantidad: row.importe })) };
+      const lotes = stockDetail.kpi === "lotes_proximos_vencer";
+      const shown = cost || lotes ? data : { ...data, filas: data.filas.map((row) => ({ ...row, cantidad: row.importe })) };
       renderTabularDetail(shown, stockColumns(stockDetail.kpi), stockCardHtml, cost ? fmtMoney.format.bind(fmtMoney) : fmtNum.format.bind(fmtNum));
       const pagination = el("cc-v45-pagination");
       pagination?.classList.remove("hidden");
@@ -2709,6 +2758,7 @@
       const start = data.total_registros ? data.offset + 1 : 0;
       el("cc-v45-page-label").textContent = `${start}–${data.offset + data.filas.length} de ${data.total_registros}`;
     } catch (e) {
+      if (requestId !== stockDetailRequest) return;
       const err = el("cc-detail-error");
       err.textContent = e.message || "Error al cargar detalle de Stock.";
       err.classList.remove("hidden");
@@ -2725,12 +2775,16 @@
     controls?.classList.remove("hidden");
     controls?.classList.add("flex");
     if (el("cc-v45-search")) el("cc-v45-search").value = "";
-    if (el("cc-v45-order")) el("cc-v45-order").value = "fecha_desc";
+    if (el("cc-v45-order")) {
+      el("cc-v45-order").value = "fecha_desc";
+      el("cc-v45-order").classList.toggle("hidden", kpi === "lotes_proximos_vencer");
+    }
     void loadStockDetail();
   }
 
   async function loadComercialDetail() {
     if (!comercialDetail) return;
+    const requestId = ++comercialDetailRequest;
     const base = (cfg.detailUrls || {}).comercial_v45;
     if (!base) return;
     const term = (el("cc-v45-search")?.value || "").trim();
@@ -2738,16 +2792,35 @@
       kpi: comercialDetail.kpi, limit: "100", offset: String(comercialDetail.offset),
       orden: el("cc-v45-order")?.value || "fecha_desc",
     };
-    if (term.length >= 2) extra.busqueda = term;
+    if (["rentabilidad", "margen_porcentaje"].includes(extra.kpi)) extra.agrupacion = el("cc-rentabilidad-grupo")?.value || "renglon";
+    if (extra.kpi === "ventas_extendidas" || ["rentabilidad", "margen_porcentaje"].includes(extra.kpi)) {
+      extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
+    }
+    if (term) extra.busqueda = term;
     el("cc-detail-summary").textContent = "Cargando detalle…";
     el("cc-detail-error")?.classList.add("hidden");
     try {
       const data = await fetchJson(`${base}?${buildQuery(extra)}`);
-      if (!comercialDetail || comercialDetail.kpi !== extra.kpi || comercialDetail.offset !== Number(extra.offset)) return;
+      if (requestId !== comercialDetailRequest || !comercialDetail || comercialDetail.kpi !== extra.kpi || comercialDetail.offset !== Number(extra.offset)) return;
       comercialDetailData = data;
+      if (data.disponible === false) {
+        el("cc-detail-summary").textContent = "Detalle no disponible: faltan tablas necesarias en esta empresa.";
+        return;
+      }
+      if (el("cc-v45-export")) el("cc-v45-export").textContent = extra.kpi === "ventas_extendidas" ? "XLSX de todos los resultados" : "CSV de esta página";
+      el("cc-cantidad-modo")?.classList.toggle("hidden", !["ventas_extendidas", "rentabilidad", "margen_porcentaje"].includes(extra.kpi) || !data.cantidad_selector_disponible);
       const cols = (extra.kpi === "rentabilidad" || extra.kpi === "margen_porcentaje")
-        ? V45_PROFIT_COLUMNS : V45_DOC_COLUMNS;
+        ? (data.agrupacion ? V45_PROFIT_GROUP_COLUMNS : V45_PROFIT_COLUMNS).map(col => col.key === "cantidad" ? { ...col, label: data.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col) : extra.kpi === "ventas_extendidas"
+          ? V45_EXTENDED_COLUMNS.map(col => col.key === "cantidad" ? { ...col, label: data.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col)
+          : V45_DOC_COLUMNS;
       renderTabularDetail(data, cols, comercialCardHtml);
+      if (data.conciliacion) {
+        const c = data.conciliacion;
+        el("cc-detail-summary").textContent += ` · Venta artículos ${fmtMoney.format(Number(c.venta_articulos || 0))}`
+          + ` · NC sin artículos ${fmtMoney.format(Number(c.nc_sin_articulos || 0))}`
+          + ` · Otros ajustes ${fmtMoney.format(Number(c.nd_sin_articulos || 0) + Number(c.facturas_sin_articulos || 0) + Number(c.descuentos_ajustes_pie || 0))}`
+          + ` · Venta conciliada ${fmtMoney.format(Number(c.venta_conciliada || 0))}`;
+      }
       const pagination = el("cc-v45-pagination");
       pagination?.classList.remove("hidden");
       pagination?.classList.add("flex");
@@ -2756,6 +2829,7 @@
       const start = data.total_registros ? data.offset + 1 : 0;
       el("cc-v45-page-label").textContent = `${start}–${data.offset + data.filas.length} de ${data.total_registros}`;
     } catch (e) {
+      if (requestId !== comercialDetailRequest) return;
       const err = el("cc-detail-error");
       err.textContent = e.message || "Error al cargar detalle.";
       err.classList.remove("hidden");
@@ -2767,6 +2841,12 @@
     openModal(true);
     clearDetailContent();
     comercialDetail = { kpi, offset: 0 };
+    const vista = el("cc-comercial-vista");
+    vista?.classList.toggle("hidden", kpi !== "ventas_netas");
+    if (vista) vista.value = "ventas_netas";
+    el("cc-rentabilidad-grupo")?.classList.toggle("hidden", !["rentabilidad", "margen_porcentaje"].includes(kpi));
+    if (el("cc-rentabilidad-grupo")) el("cc-rentabilidad-grupo").value = "renglon";
+    if (el("cc-cantidad-modo")) el("cc-cantidad-modo").value = "unidad";
     el("cc-detail-title").textContent = `Ventas · ${title || kpi}`;
     el("cc-detail-error")?.classList.add("hidden");
     const controls = el("cc-v45-detail-controls");
@@ -2778,9 +2858,25 @@
   }
 
   function exportComercialCurrentPage() {
+    if (comercialDetail?.kpi === "ventas_extendidas" && comercialDetailData?.total_registros) {
+      const base = (cfg.detailUrls || {}).comercial_v45;
+      const extra = {
+        kpi: "ventas_extendidas", formato: "xlsx",
+        cantidad_modo: el("cc-cantidad-modo")?.value || "unidad",
+        orden: el("cc-v45-order")?.value || "fecha_desc",
+      };
+      const term = (el("cc-v45-search")?.value || "").trim();
+      if (term) extra.busqueda = term;
+      const link = document.createElement("a");
+      link.href = `${base}?${buildQuery(extra)}`;
+      link.click();
+      return;
+    }
     if (!comercialDetailData?.filas?.length || !comercialDetail) return;
     const columns = (comercialDetail.kpi === "rentabilidad" || comercialDetail.kpi === "margen_porcentaje")
-      ? V45_PROFIT_COLUMNS : V45_DOC_COLUMNS;
+      ? (comercialDetailData.agrupacion ? V45_PROFIT_GROUP_COLUMNS : V45_PROFIT_COLUMNS).map(col => col.key === "cantidad" ? { ...col, label: comercialDetailData.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col) : comercialDetail.kpi === "ventas_extendidas"
+        ? V45_EXTENDED_COLUMNS.map(col => col.key === "cantidad" ? { ...col, label: comercialDetailData.cantidad_modo === "peso" ? "Kg" : "Unidades" } : col)
+        : V45_DOC_COLUMNS;
     const csvCell = (value) => {
       let cell = String(value ?? "");
       if (/^[=+\-@]/.test(cell)) cell = `'${cell}`;
@@ -2823,39 +2919,41 @@
   function renderVentasMarcaConciliada(data, state) {
     const visual = el("cc-v45-visual");
     if (!visual) return;
+    const groupLabel = ({ marca: "Marca", articulo: "Artículo", rubro: "Rubro", subrubro: "Subrubro", categoria: "Categoría", proveedor: "Proveedor habitual" })[data.dimension] || "Grupo";
     const compare = state.mode === "comparacion";
     const term = (el("cc-v45-search")?.value || "").trim().toLocaleLowerCase();
     const rows = (data.filas || []).filter((row) => !term || String(row.etiqueta || "").toLocaleLowerCase().includes(term));
-    const brands = rows.filter((row) => row.tipo_fila === "marca");
+    const brands = rows.filter((row) => row.tipo_fila === data.dimension);
     const adjustments = rows.filter((row) => row.tipo_fila === "conciliacion");
     const max = Math.max(1, ...brands.map((row) => Math.max(0, Number(row.importe || 0))));
     const chart = brands.filter((row) => Number(row.importe) > 0).slice(0, 10).map((row) =>
       `<div class="grid grid-cols-[minmax(5rem,8rem)_1fr] items-center gap-2 text-xs"><span class="truncate" title="${escHtml(row.etiqueta)}">${escHtml(row.etiqueta)}</span><div class="h-4 rounded-sm bg-blue-600" style="width:${Math.max(1, Number(row.importe) / max * 100).toFixed(1)}%"></div></div>`
     ).join("") || '<p class="text-xs text-slate-500">Sin importes positivos.</p>';
+    const quantityLabel = data.cantidad_modo === "peso" ? "Kg" : "Unidades";
     const head = compare
-      ? "<th>Marca / conciliación</th><th>Actual</th><th>Anterior</th><th>Variación</th>"
-      : "<th>Marca / conciliación</th><th>Neto artículos</th><th>NC</th><th>ND</th><th>Total</th><th>Cantidad</th>";
+      ? `<th>${groupLabel} / conciliación</th><th>Actual</th><th>Anterior</th><th>Variación</th>`
+      : `<th>${groupLabel} / conciliación</th><th>Importe renglones</th><th>${quantityLabel}</th>`;
     const brandRows = brands.map((row) => `<tr class="border-b border-slate-100 dark:border-slate-800"><td>${escHtml(row.etiqueta)}</td>${compare
       ? `<td>${fmtMoney.format(Number(row.importe || 0))}</td><td>${fmtMoney.format(Number(row.anterior || 0))}</td><td>${fmtMoney.format(Number(row.variacion || 0))}</td>`
-      : `<td>${fmtMoney.format(Number(row.neto || 0))}</td><td>${fmtMoney.format(Number(row.nc || 0))}</td><td>${fmtMoney.format(Number(row.nd || 0))}</td><td>${fmtMoney.format(Number(row.importe || 0))}</td><td>${fmtNum.format(Number(row.cantidad || 0))}</td>`}</tr>`).join("");
+      : `<td>${fmtMoney.format(Number(row.importe || 0))}</td><td>${fmtNum.format(Number(row.cantidad || 0))}</td>`}</tr>`).join("");
     const subtotal = data.conciliacion || {};
-    const subtotalRow = !term && !compare ? `<tr class="border-t font-semibold bg-slate-50 dark:bg-slate-800"><td>Subtotal marcas con NC/ND</td><td colspan="3"></td><td>${fmtMoney.format(Number(subtotal.subtotal_marcas || 0))}</td><td></td></tr>` : "";
+    const subtotalRow = !term && !compare ? `<tr class="border-t font-semibold bg-slate-50 dark:bg-slate-800"><td>Subtotal de artículos</td><td>${fmtMoney.format(Number(subtotal.subtotal_articulos || subtotal.subtotal_marcas || 0))}</td><td></td></tr>` : "";
     const adjustmentRows = adjustments.map((row) => `<tr class="border-b border-slate-100 text-slate-600 dark:border-slate-800 dark:text-slate-300"><td>${escHtml(row.etiqueta)}</td>${compare
       ? `<td>${fmtMoney.format(Number(row.importe || 0))}</td><td>${fmtMoney.format(Number(row.anterior || 0))}</td><td>${fmtMoney.format(Number(row.variacion || 0))}</td>`
-      : `<td colspan="3"></td><td>${fmtMoney.format(Number(row.importe || 0))}</td><td></td>`}</tr>`).join("");
+      : `<td>${fmtMoney.format(Number(row.importe || 0))}</td><td></td>`}</tr>`).join("");
     const totalRow = !term ? `<tr class="font-bold text-amber-800 dark:text-amber-300"><td>Ventas netas (KPI)</td>${compare
       ? `<td>${fmtMoney.format(Number(data.total_importe || 0))}</td><td>${fmtMoney.format(Number(data.total_anterior || 0))}</td><td>${fmtMoney.format(Number(data.total_importe || 0) - Number(data.total_anterior || 0))}</td>`
-      : `<td colspan="3"></td><td>${fmtMoney.format(Number(data.total_importe || 0))}</td><td></td>`}</tr>` : "";
-    visual.innerHTML = `<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]"><section class="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700"><h3 class="mb-3 text-sm font-semibold">Ventas netas por marca</h3><div class="space-y-2">${chart}</div></section><section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[38rem] text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${brandRows}${subtotalRow}${adjustmentRows}${totalRow}</tbody></table></section></div><p class="mt-3 text-xs text-slate-500 dark:text-slate-300">${escHtml(data.nota || "")}</p>`;
+      : `<td>${fmtMoney.format(Number(data.total_importe || 0))}</td><td></td>`}</tr>` : "";
+    visual.innerHTML = `<div class="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]"><section class="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700"><h3 class="mb-3 text-sm font-semibold">Ventas netas por ${escHtml(groupLabel.toLowerCase())}</h3><div class="space-y-2">${chart}</div></section><section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[26rem] text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${brandRows}${subtotalRow}${adjustmentRows}${totalRow}</tbody></table></section></div><p class="mt-3 text-xs text-slate-500 dark:text-slate-300">${escHtml(data.nota || "")}</p>`;
     visual.classList.remove("hidden");
     el("cc-detail-table-wrap")?.classList.add("hidden");
     el("cc-detail-cards")?.classList.add("hidden");
     el("cc-v45-pagination")?.classList.add("hidden");
-    el("cc-detail-summary").textContent = `${brands.length} marca(s) · Ventas netas: ${fmtMoney.format(Number(data.total_importe || 0))}`;
+    el("cc-detail-summary").textContent = `${brands.length} grupo(s) de ${groupLabel.toLowerCase()} · Ventas netas: ${fmtMoney.format(Number(data.total_importe || 0))}`;
   }
 
   function renderResumenRanking(data, state) {
-    if (state.vista === "ventas" && data.dimension === "marca" && data.conciliacion) {
+    if (state.vista === "ventas" && data.conciliacion) {
       renderVentasMarcaConciliada(data, state);
       return;
     }
@@ -2897,22 +2995,26 @@
     }
     const period = data.periodo ? `${data.periodo.inicio} a ${data.periodo.fin}` : "";
     const compPeriod = data.comparacion ? `${data.comparacion.inicio} a ${data.comparacion.fin}` : "";
+    const physical = Boolean(data.cantidad_fisica_disponible);
+    const physicalLabel = data.cantidad_modo === "peso" ? "Kg" : "Unidades";
+    const countLabel = RESUMEN_GLOBAL_KPIS.has(state.vista) ? "Registros" : "Comprobantes";
     const head = compare
-      ? "<th>Descripción</th><th>Período 1</th><th>Período 2</th><th>Variación</th><th>Variación %</th><th>Indicador</th>"
-      : "<th>Pos.</th><th>Descripción</th><th>Importe</th><th>% part.</th><th>Cantidad</th>";
+      ? `<th>Descripción</th><th>Período 1</th><th>Período 2</th><th>Variación</th><th>Variación %</th><th>Indicador</th>${physical ? `<th>Comprobantes</th><th>${physicalLabel}</th>` : ""}`
+      : `<th>Pos.</th><th>Descripción</th><th>Importe</th><th>% part.</th><th>${countLabel}</th>${physical ? `<th>${physicalLabel}</th>` : ""}`;
     const body = rows.map((row, index) => {
       const direction = Number(row.variacion || 0) > 0 ? "↑ Sube" : Number(row.variacion || 0) < 0 ? "↓ Baja" : "— Estable";
       const color = Number(row.variacion || 0) > 0 ? "text-green-700 dark:text-green-400" : Number(row.variacion || 0) < 0 ? "text-red-700 dark:text-red-400" : "text-slate-500";
       return `<tr class="border-b border-slate-100 dark:border-slate-800">${compare
-        ? `<td>${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${format(row.anterior)}</td><td>${format(row.variacion)}</td><td>${row.variacion_pct == null ? "Nuevo" : `${fmtNum.format(row.variacion_pct)} %`}</td><td class="${color}">${direction}</td>`
-        : `<td>${index + 1}</td><td>${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${pct(row.importe)}</td><td>${fmtNum.format(Number(row.cantidad || 0))}</td>`}</tr>`;
+        ? `<td title="${escHtml(row.etiqueta)}">${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${format(row.anterior)}</td><td>${format(row.variacion)}</td><td>${row.variacion_pct == null ? "Nuevo" : `${fmtNum.format(row.variacion_pct)} %`}</td><td class="${color}">${direction}</td>${physical ? `<td>${fmtNum.format(Number(row.comprobantes || 0))}</td><td>${fmtNum.format(Number(row.cantidad_fisica || 0))}</td>` : ""}`
+        : `<td>${index + 1}</td><td class="truncate" title="${escHtml(row.etiqueta)}">${escHtml(row.etiqueta)}</td><td>${format(row.importe)}</td><td>${pct(row.importe)}</td><td>${fmtNum.format(Number(row.comprobantes ?? row.cantidad ?? 0))}</td>${physical ? `<td>${fmtNum.format(Number(row.cantidad_fisica || 0))}</td>` : ""}`}</tr>`;
     }).join("");
     const totalRow = compare
-      ? `<td>Total</td><td>${format(total)}</td><td>${format(previous)}</td><td>${format(total - previous)}</td><td>${previous ? `${fmtNum.format((total - previous) / Math.abs(previous) * 100)} %` : "Nuevo"}</td><td></td>`
-      : `<td></td><td>Total general</td><td>${format(total)}</td><td>${total ? "100 %" : "—"}</td><td>${fmtNum.format(Number(data.total_cantidad || 0))}</td>`;
-    visual.innerHTML = `<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+      ? `<td>Total</td><td>${format(total)}</td><td>${format(previous)}</td><td>${format(total - previous)}</td><td>${previous ? `${fmtNum.format((total - previous) / Math.abs(previous) * 100)} %` : "Nuevo"}</td><td></td>${physical ? `<td>${fmtNum.format(Number(data.total_comprobantes || 0))}</td><td>${fmtNum.format(Number(data.total_cantidad_fisica || 0))}</td>` : ""}`
+      : `<td></td><td>Total general</td><td>${format(total)}</td><td>${total ? "100 %" : "—"}</td><td>${fmtNum.format(Number(data.total_comprobantes ?? data.total_cantidad ?? 0))}</td>${physical ? `<td>${fmtNum.format(Number(data.total_cantidad_fisica || 0))}</td>` : ""}`;
+    const columnCount = (compare ? 6 : 5) + (physical ? compare ? 2 : 1 : 0);
+    visual.innerHTML = `<div class="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
       <section class="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700"><h3 class="mb-3 text-sm font-semibold">${compare ? "Análisis por períodos" : "Ranking"}</h3>${chart}</section>
-      <section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="w-full min-w-[34rem] text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="6">Sin datos.</td></tr>'}<tr class="font-bold text-amber-800 dark:text-amber-300">${totalRow}</tr></tbody></table></section>
+      <section class="min-w-0 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700"><table class="cc-ranking-table ${compare ? "is-compare" : "is-ranking"} ${physical ? "has-physical" : ""} w-full table-fixed text-xs [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-2"><thead class="bg-slate-100 dark:bg-slate-800"><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${columnCount}">Sin datos.</td></tr>`}<tr class="font-bold text-amber-800 dark:text-amber-300">${totalRow}</tr></tbody></table></section>
     </div><p class="mt-3 text-xs text-slate-500 dark:text-slate-300">${escHtml(data.nota || "")}${data.truncado ? " Se muestran hasta 500 posiciones." : ""} Los importes cero o negativos permanecen en la tabla; el gráfico de torta usa sólo valores positivos.</p>`;
     visual.classList.remove("hidden");
     el("cc-detail-table-wrap")?.classList.add("hidden");
@@ -2927,16 +3029,14 @@
     const state = genericV45Detail;
     if (!state) return;
     const term = (el("cc-v45-search")?.value || "").trim();
-    if (term.length === 1) {
-      el("cc-detail-summary").textContent = "Escribí al menos 2 caracteres para buscar.";
-      return;
-    }
     const extra = { vista: state.vista, limit: "100", offset: String(state.offset) };
+    if (state.urlKey === "compras_v45" && ["comprobantes", "proveedores"].includes(state.vista)) extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
     if (state.resumen) {
       extra.modo = state.mode;
       if (state.mode !== "documentos") extra.agrupar_por = el("cc-v45-group")?.value || "entidad";
+      if (["ventas", "compras_netas"].includes(state.vista) && state.mode !== "documentos") extra.cantidad_modo = el("cc-cantidad-modo")?.value || "unidad";
     }
-    if (term.length >= 2) extra.busqueda = term;
+    if (term) extra.busqueda = term;
     const requestId = (state.requestId || 0) + 1;
     state.requestId = requestId;
     el("cc-detail-summary").textContent = "Cargando detalle…";
@@ -2951,11 +3051,11 @@
         el("cc-detail-summary").textContent = data.motivo === "sin_alcance_territorial"
           ? "Este origen fiscal no tiene sucursal ni punto de venta. Quitá el filtro para consultar sus documentos generales."
           : data.motivo === "saldo_sin_periodo" ? "Este saldo es una foto actual y no tiene comparación entre períodos."
-          : data.motivo === "campo_id_marca_faltante" ? "La base no tiene cuentacliente.id_marca; se requiere ese campo para conciliar las NC y ND por marca."
           : "Detalle no disponible para esta empresa.";
         return;
       }
       genericV45DetailData = data;
+      el("cc-cantidad-modo")?.classList.toggle("hidden", !data.cantidad_selector_disponible || !(state.resumen && ["ventas", "compras_netas"].includes(state.vista) && state.mode !== "documentos" || state.urlKey === "compras_v45" && ["comprobantes", "proveedores"].includes(state.vista)));
       if (state.resumen && state.mode !== "documentos") {
         renderResumenRanking(data, state);
         return;
@@ -3000,6 +3100,10 @@
   async function openDetail(urlKey, title, vista = "") {
     const base = (cfg.detailUrls || {})[urlKey];
     if (!base) return;
+    if (urlKey === "stock_v45" && vista === "lotes_proximos_vencer") {
+      openStockDetail(vista, title);
+      return;
+    }
     const defDetail = visibleAreaDefs()
       .flatMap((d) => d.details || [])
       .find((d) => d.urlKey === urlKey);
@@ -3013,11 +3117,13 @@
     clearDetailContent();
     if (["resumen_v45", "libros_v45", "gastos_v45", "contable_v45", "impositivo_v45", "logistica_v45", "compras_v45", "preparacion_v45", "financiero_v45"].includes(urlKey) && vista) {
       const resumen = urlKey === "resumen_v45";
-      genericV45Detail = { base, vista, offset: 0, resumen, mode: resumen ? "ranking" : "documentos" };
+      genericV45Detail = { base, vista, urlKey, offset: 0, resumen, mode: resumen ? "ranking" : "documentos" };
       const controls = el("cc-v45-detail-controls");
       controls?.classList.remove("hidden");
       controls?.classList.add("flex");
       if (el("cc-v45-search")) el("cc-v45-search").value = "";
+      if (el("cc-cantidad-modo")) el("cc-cantidad-modo").value = "unidad";
+      el("cc-cantidad-modo")?.classList.add("hidden");
       el("cc-v45-order")?.classList.add("hidden");
       for (const id of ["cc-v45-view", "cc-v45-group", "cc-v45-chart-mode"]) {
         el(id)?.classList.toggle("hidden", !resumen);
@@ -3027,7 +3133,7 @@
         el("cc-v45-group").value = vista === "ventas" ? "vendedor" : "entidad";
         el("cc-v45-chart-mode").value = "auto";
         for (const option of el("cc-v45-group").options) {
-          if (["vendedor", "marca"].includes(option.value)) option.hidden = vista !== "ventas";
+          if (["vendedor", "marca", "articulo", "rubro", "subrubro", "categoria", "proveedor"].includes(option.value)) option.hidden = vista !== "ventas";
         }
         el("cc-v45-view").querySelector('option[value="comparacion"]').hidden = RESUMEN_GLOBAL_KPIS.has(vista);
       }
@@ -3262,6 +3368,26 @@
       if (stockDetail) stockDetail.offset = 0;
       if (genericV45Detail) genericV45Detail.offset = 0;
       comercialSearchTimer = setTimeout(() => void (genericV45Detail ? loadGenericV45Detail() : stockDetail ? loadStockDetail() : loadComercialDetail()), 300);
+    });
+    el("cc-comercial-vista")?.addEventListener("change", (event) => {
+      if (!comercialDetail) return;
+      comercialDetail.kpi = event.currentTarget.value;
+      comercialDetail.offset = 0;
+      void loadComercialDetail();
+    });
+    el("cc-cantidad-modo")?.addEventListener("change", () => {
+      if (comercialDetail && ["ventas_extendidas", "rentabilidad", "margen_porcentaje"].includes(comercialDetail.kpi)) {
+        comercialDetail.offset = 0;
+        void loadComercialDetail();
+      } else if (genericV45Detail?.resumen && genericV45Detail.vista === "ventas" && genericV45Detail.mode !== "documentos") {
+        genericV45Detail.offset = 0;
+        void loadGenericV45Detail();
+      }
+    });
+    el("cc-rentabilidad-grupo")?.addEventListener("change", () => {
+      if (!comercialDetail || !["rentabilidad", "margen_porcentaje"].includes(comercialDetail.kpi)) return;
+      comercialDetail.offset = 0;
+      void loadComercialDetail();
     });
     el("cc-v45-view")?.addEventListener("change", () => {
       if (!genericV45Detail?.resumen) return;

@@ -64,5 +64,11 @@ tests = [
     "reports.tests.test_cc_contable_scope",
     "reports.tests.test_cc_logistica_scope",
     "reports.tests.test_executive_dashboard_contract",
+    "reports.tests.test_ventas_marca_conciliacion",
+    "reports.tests.test_conciliacion_ventas_tablero",
+    "reports.tests.test_ventas_extendidas_v45",
+    "reports.tests.test_lotes_vencimiento",
+    "reports.tests.test_rentabilidad_agrupada",
+    "reports.tests.test_cantidad_fisica_tablero",
 ]
 sys.exit(bool(FocusedRunner(verbosity=1).run_tests(tests)))

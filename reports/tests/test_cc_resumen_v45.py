@@ -16,6 +16,23 @@ from reports.services.executive_dashboard.resumen_v45_detail import (
 
 
 class ResumenV45ScopeTests(SimpleTestCase):
+    def test_ranking_compras_separa_comprobantes_de_cantidad_fisica(self):
+        filters = DashboardFilters(
+            "best_sox", date(2026, 10, 13),
+            date(2026, 10, 1), date(2026, 10, 13),
+            sucursales_filtro=(2,),
+        )
+        sql, params, tables, _ = _ranking_source(
+            None, filters, "compras_netas", False, "entidad", "peso", True,
+        )
+        self.assertIn("1 cantidad", sql)
+        self.assertIn("cantidad_fisica", sql)
+        self.assertIn("cantidad_promedio_bulto", sql)
+        self.assertIn("cp.TipoComprobante='NC' THEN -COALESCE(q.cantidad_fisica,0)", sql)
+        self.assertIn("cp.CodSucursal IN (%s)", sql)
+        self.assertIn("stock", tables)
+        self.assertEqual(params[-1], 2)
+
     def test_ranking_ventas_respeta_filtros_y_fuentes(self):
         filters = DashboardFilters(
             "best_sox", date(2026, 10, 13),
@@ -48,7 +65,7 @@ class ResumenV45ScopeTests(SimpleTestCase):
         )
 
         class Cursor:
-            description = [("etiqueta",), ("importe",), ("cantidad",)]
+            description = [("etiqueta",), ("importe",), ("cantidad",), ("cantidad_fisica",)]
             def __init__(self):
                 self.periods = []
                 self.aggregate = False
@@ -64,13 +81,14 @@ class ResumenV45ScopeTests(SimpleTestCase):
                 if self.aggregate is None:
                     return (1,)
                 if self.aggregate:
-                    return (80, 2) if self.periods[-1] == "2026-10-01" else (120, 3)
+                    return (80, 2, 4) if self.periods[-1] == "2026-10-01" else (120, 3, 6)
                 return None
             def fetchall(self):
-                return [("Cliente A", 100, 1), ("Devolución", -20, 1)] if self.periods[-1] == "2026-10-01" else [("Cliente A", 120, 3)]
+                return [("Cliente A", 100, 1, 2), ("Devolución", -20, 1, 2)] if self.periods[-1] == "2026-10-01" else [("Cliente A", 120, 3, 6)]
 
         cursor = Cursor()
-        data = list_resumen_v45_ranking(cursor, filters, key="ventas", compare=True)
+        with patch("reports.services.executive_dashboard.resumen_v45_detail.cantidad_habilitada", return_value=False):
+            data = list_resumen_v45_ranking(cursor, filters, key="ventas", compare=True)
         self.assertEqual(cursor.periods, ["2026-10-01", "2026-09-18"])
         self.assertEqual(data["total_importe"], 80)
         self.assertEqual(data["total_anterior"], 120)
