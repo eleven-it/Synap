@@ -71,8 +71,10 @@
 <section class="flex h-[calc(100dvh-6.5rem)] max-h-[calc(100dvh-6.5rem)] flex-col overflow-hidden bg-slate-50 py-0 transition-colors duration-300 dark:bg-slate-900 -mt-4 md:-mt-8 md:h-[calc(100dvh-9rem)] md:max-h-[calc(100dvh-9rem)]"
          x-data="clasificacionProduccion()"
          x-init="init()"
-         @fila-excede.window="setExcede($event.detail.id, $event.detail.excede)">
+         @fila-excede.window="setExcede($event.detail.id, $event.detail.excede)"
+         @abrir-modal-2da-ant.window="abrirModal2daAnt($event.detail)">
     {{ clasificacion_feedback|json_script:"clasificacion-feedback-modal" }}
+    {{ tejedores_anteriores_map|json_script:"cc-tejedores-anteriores" }}
     <div class="mpr-contenedor-pagina mx-auto flex h-full min-h-0 w-full min-w-0 max-w-none flex-col px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12">
 
         {% include "mpr/includes/clasificacion_encabezado.html" %}
@@ -164,7 +166,8 @@
                                    data-busqueda="{{ bloque.descripcion }} {{ bloque.codigo_manual }}{% for fila in bloque.filas %} {{ fila.turno_nombre }} {{ fila.operario_nombre }} {{ fila.linea_nombre }}{% endfor %}"
                                    x-show="$store.clasificacionCc.coincide($el.dataset.busqueda)"
                                    x-data="clasificacionBloque({{ bloque.id_articulo }}, {{ bloque.saldo_produccion|default:0 }}, {{ unidades_por_docena_clasificacion|default:12 }}, {{ bloque.ini_semi_input|default:0 }}, {{ bloque.solo_lectura|yesno:'true,false' }}, {{ bloque.huerfano|yesno:'true,false' }}, {{ nfilas }})"
-                                   x-init="initOpFilas([{% for fila in bloque.filas %}{seg2da: {% if fila.editable_2da_scrap and not bloque.solo_lectura %}{{ fila.borrador_segunda|default:0|unlocalize }}{% else %}0{% endif %}, scrap: {% if fila.editable_2da_scrap and not bloque.solo_lectura %}{{ fila.borrador_scrap|default:0|unlocalize }}{% else %}0{% endif %}, tope: {{ fila.remanente_2da_scrap|default:0|unlocalize }}}{% if not forloop.last %},{% endif %}{% endfor %}])">
+                                   @cc-agregar-2da-ant.window="onAgregar2daAnt($event.detail)"
+                                   x-init="initOpFilas([{% for fila in bloque.filas %}{seg2da: {% if fila.editable_2da_scrap and not bloque.solo_lectura %}{{ fila.borrador_segunda|default:0|unlocalize }}{% else %}0{% endif %}, scrap: {% if fila.editable_2da_scrap and not bloque.solo_lectura %}{{ fila.borrador_scrap|default:0|unlocalize }}{% else %}0{% endif %}, tope: {{ fila.remanente_2da_scrap|default:0|unlocalize }}}{% if not forloop.last %},{% endif %}{% endfor %}], [{% for ant in bloque.borrador_2da_anteriores %}{id_operario: {{ ant.id_operario }}, operario_nombre: '{{ ant.operario_nombre|escapejs }}', id_mpr_turno: {{ ant.id_mpr_turno }}, turno_nombre: '{{ ant.turno_nombre|escapejs }}', id_mpr_linea: {% if ant.id_mpr_linea %}{{ ant.id_mpr_linea }}{% else %}null{% endif %}, linea_nombre: '{{ ant.linea_nombre|escapejs }}', fecha_parte_str: '{{ ant.fecha_parte_str|escapejs }}', docenas: {{ ant.docenas|default:0 }}, pares: {{ ant.pares|default:0 }}}{% if not forloop.last %},{% endif %}{% endfor %}])">
                             {% for fila in bloque.filas %}
                             <tr class="group/row clasif-grilla-fila{% if bloque.solo_lectura %} opacity-70{% endif %}{% if forloop.first and not forloop.parentloop.first %} clasif-inicio-maquina{% endif %}"
                                 data-descripcion="{{ bloque.descripcion|lower }} {{ bloque.codigo_manual|lower }} {{ fila.turno_nombre|lower }} {{ fila.operario_nombre|lower }} {{ fila.linea_nombre|lower }}"
@@ -177,10 +180,46 @@
                                     <span class="block text-base font-medium leading-snug text-slate-800 dark:text-slate-100"
                                           title="Código {{ bloque.codigo_manual }} · {{ bloque.descripcion }}">{{ bloque.descripcion }}</span>
                                     <span class="mt-0.5 block text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{{ bloque.codigo_manual }}</span>
+                                    {% if not bloque.solo_lectura %}
+                                    <button type="button"
+                                            data-btn-2da-ant="{{ bloque.id_articulo }}"
+                                            @click="$dispatch('abrir-modal-2da-ant', { idArt: {{ bloque.id_articulo }}, codigo: '{{ bloque.codigo_manual|escapejs }}', descripcion: '{{ bloque.descripcion|escapejs }}', saldoDisponible: saldoRestantePara2daAnt() })"
+                                            class="mt-1.5 inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 transition-colors hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-900/50"
+                                            title="Registrar 2da selección imputada a un tejedor de días anteriores">
+                                        <span class="material-icons text-xs leading-none" aria-hidden="true">history</span>
+                                        + 2da días ant.
+                                    </button>
+                                    <template x-if="antFilas.length > 0">
+                                        <div class="mt-1.5 space-y-1">
+                                            <template x-for="(af, aidx) in antFilas" :key="af.key">
+                                                <div class="flex items-start justify-between gap-1 rounded border border-amber-300/80 bg-amber-50/90 px-1.5 py-1 text-[10px] leading-tight text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100">
+                                                    <div class="min-w-0">
+                                                        <span class="block font-semibold" x-text="'2da ant.: ' + af.operario_nombre"></span>
+                                                        <span class="block text-amber-800 dark:text-amber-300" x-text="af.turno_nombre + ' · ' + af.linea_nombre + ' · Parte ' + af.fecha_parte_str"></span>
+                                                        <span class="block font-semibold tabular-nums" x-text="af.docenas + ' doc. + ' + af.pares + ' p. (' + unidadesDest(af.docenas, af.pares) + ' pares)'"></span>
+                                                    </div>
+                                                    <button type="button"
+                                                            @click="quitar2daAnt(aidx)"
+                                                            class="shrink-0 rounded p-0.5 text-amber-700 hover:bg-amber-200/70 dark:text-amber-300 dark:hover:bg-amber-900/60"
+                                                            aria-label="Quitar 2da de días anteriores">
+                                                        <span class="material-icons text-xs leading-none" aria-hidden="true">close</span>
+                                                    </button>
+                                                    <input type="hidden" :name="nombreInput2daAnt(af, 'docenas')" :value="af.docenas">
+                                                    <input type="hidden" :name="nombreInput2daAnt(af, 'unidades')" :value="af.pares">
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    {% endif %}
                                 </td>
                                 {% endif %}
                                 <td class="px-3 py-2 text-sm text-slate-700 dark:text-slate-300 align-top">{{ fila.turno_nombre }}</td>
-                                <td class="px-3 py-2 text-sm font-bold text-slate-800 dark:text-slate-100 align-top">{{ fila.operario_nombre }}</td>
+                                <td class="px-3 py-2 text-sm font-bold text-slate-800 dark:text-slate-100 align-top">
+                                    <span>{{ fila.operario_nombre }}</span>
+                                    {% if fila.es_dias_anteriores %}
+                                    <span class="mt-0.5 inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200" title="2da imputada a tejedor de días anteriores">Días ant.</span>
+                                    {% endif %}
+                                </td>
                                 <td class="px-3 py-2 text-sm text-slate-700 dark:text-slate-300 align-top">
                                     <span class="block">{{ fila.linea_nombre|default:"—" }}</span>
                                     {% if fila.ajuste_sin_linea %}
@@ -198,6 +237,12 @@
                                 <td rowspan="{{ nfilas }}" class="clasif-col border-l-2 px-2 py-2 align-top clasif-col-tint-0">
                                     {% if bloque.semi_mostrar > 0 %}
                                     {% include "mpr/includes/clasif_qty_docenas_unidades_operario.html" with prefix="semi" id_art=bloque.id_articulo consolidado_articulo=True operario_nombre="" codigo=bloque.codigo_manual destino_label="semi elaborado" casilla_fija=True valor_docenas=bloque.semi_mostrar_docenas valor_pares=bloque.semi_mostrar_pares valor_total=bloque.semi_mostrar only %}
+                                    {% if not bloque.solo_lectura %}
+                                    <div class="mt-2 border-t border-emerald-200/80 pt-1.5 dark:border-emerald-800/50">
+                                        <p class="mb-1 text-center text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">+ Agregar Semi</p>
+                                        {% include "mpr/includes/clasif_qty_docenas_unidades_operario.html" with prefix="semi_extra" id_art=bloque.id_articulo consolidado_articulo=True operario_nombre="" codigo=bloque.codigo_manual destino_label="semi elaborado adicional" model_doc="semiDoc" model_uni="semiUni" subtotal_alpine="semiUnidades" ring_class="focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/25" readonly=False only %}
+                                    </div>
+                                    {% endif %}
                                     {% elif not bloque.solo_lectura %}
                                     {% include "mpr/includes/clasif_qty_docenas_unidades_operario.html" with prefix="semi" id_art=bloque.id_articulo consolidado_articulo=True operario_nombre="" codigo=bloque.codigo_manual destino_label="semi elaborado" model_doc="semiDoc" model_uni="semiUni" subtotal_alpine="semiUnidades" ring_class="focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/25" readonly=False only %}
                                     {% else %}
@@ -353,6 +398,127 @@
 
         </div>{# /flex-1: chrome fijo, datos en viewport #}
 
+    </div>
+
+    {# Modal Synap: 2da selección imputada a tejedor de días anteriores (sin alert/confirm) #}
+    <div x-show="modal2daAnt.abierto"
+         x-cloak
+         class="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="titulo-modal-2da-ant"
+         @keydown.escape.window="cerrarModal2daAnt()"
+         @click.self="cerrarModal2daAnt()">
+        <div class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-800" @click.stop>
+            <div class="flex items-start justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-700">
+                <div class="flex items-start gap-2.5">
+                    <span class="material-icons mt-0.5 text-xl text-sky-600 dark:text-sky-400" aria-hidden="true">history</span>
+                    <div>
+                        <h2 id="titulo-modal-2da-ant" class="text-base font-bold text-slate-900 dark:text-white">
+                            2da selección — Tejedor de días anteriores
+                        </h2>
+                        <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400"
+                           x-text="(modal2daAnt.codigo ? modal2daAnt.codigo + ' · ' : '') + modal2daAnt.descripcion"></p>
+                    </div>
+                </div>
+                <button type="button" @click="cerrarModal2daAnt()"
+                        class="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                        aria-label="Cerrar">
+                    <span class="material-icons text-lg leading-none" aria-hidden="true">close</span>
+                </button>
+            </div>
+
+            <template x-if="modal2daAnt.opciones.length === 0">
+                <div class="py-4">
+                    <p class="text-sm text-slate-600 dark:text-slate-300">
+                        No hay tejedores con partes aprobados en días anteriores para este artículo.
+                    </p>
+                    <div class="mt-4 flex justify-end">
+                        <button type="button" @click="cerrarModal2daAnt()"
+                                class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                            Cerrar
+                        </button>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="modal2daAnt.opciones.length > 0 && modal2daAnt.paso === 'seleccion'">
+                <div class="mt-4 space-y-4">
+                    <div>
+                        <label for="select-tejedor-ant" class="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Tejedor, turno y línea (partes aprobados anteriores al {{ fecha_str }})
+                        </label>
+                        <select id="select-tejedor-ant"
+                                x-model="modal2daAnt.selectedIdx"
+                                class="mt-1 block h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+                            <template x-for="(op, idx) in modal2daAnt.opciones" :key="idx">
+                                <option :value="String(idx)"
+                                        x-text="op.operario_nombre + ' · ' + op.turno_nombre + ' · ' + op.linea_nombre + ' — Parte ' + op.fecha_parte_str + ' (' + op.cantidad_docenas + ' doc. ' + op.cantidad_pares + ' p.)'"></option>
+                            </template>
+                        </select>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block">
+                            <span class="block text-xs font-semibold text-slate-700 dark:text-slate-200">Docenas</span>
+                            <input type="number" min="0" step="1" inputmode="numeric"
+                                   x-model.number="modal2daAnt.docenas"
+                                   class="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold tabular-nums text-slate-800 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+                        </label>
+                        <label class="block">
+                            <span class="block text-xs font-semibold text-slate-700 dark:text-slate-200">Pares sueltos</span>
+                            <input type="number" min="0" step="1" inputmode="numeric"
+                                   x-model.number="modal2daAnt.pares"
+                                   class="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold tabular-nums text-slate-800 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+                        </label>
+                    </div>
+
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        Total a cargar: <strong class="tabular-nums text-slate-800 dark:text-slate-100" x-text="totalModal2daAnt() + ' pares'"></strong>
+                        · Saldo disponible en Producción: <strong class="tabular-nums text-slate-800 dark:text-slate-100" x-text="modal2daAnt.saldoDisponible + ' pares'"></strong>
+                    </p>
+
+                    <p x-show="modal2daAnt.error" x-cloak class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-300" x-text="modal2daAnt.error"></p>
+
+                    <div class="flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-700">
+                        <button type="button" @click="cerrarModal2daAnt()"
+                                class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                            Cancelar
+                        </button>
+                        <button type="button" @click="continuarModal2daAnt()"
+                                class="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500">
+                            Continuar
+                        </button>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="modal2daAnt.opciones.length > 0 && modal2daAnt.paso === 'confirmar'">
+                <div class="mt-4 space-y-4">
+                    <div class="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3.5 dark:border-amber-700/60 dark:bg-amber-950/40">
+                        <span class="material-icons mt-0.5 text-xl text-amber-600 dark:text-amber-400" aria-hidden="true">warning_amber</span>
+                        <div class="text-sm text-amber-950 dark:text-amber-100">
+                            <p class="font-semibold"
+                               x-text="'El tejedor ' + opcionSeleccionada2daAnt().operario_nombre + ' no tiene parte aprobado el {{ fecha_str }}. ¿Confirmás registrar esta 2da contra el saldo de Producción?'"></p>
+                            <p class="mt-1.5 text-xs text-amber-900 dark:text-amber-200"
+                               x-text="'Cantidad: ' + (parseInt(modal2daAnt.docenas, 10) || 0) + ' doc. + ' + (parseInt(modal2daAnt.pares, 10) || 0) + ' p. (' + totalModal2daAnt() + ' pares) · Parte origen: ' + opcionSeleccionada2daAnt().fecha_parte_str + ' · ' + opcionSeleccionada2daAnt().turno_nombre + ' · ' + opcionSeleccionada2daAnt().linea_nombre"></p>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-700">
+                        <button type="button" @click="modal2daAnt.paso = 'seleccion'"
+                                class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                            Volver
+                        </button>
+                        <button type="button" @click="confirmarModal2daAnt()"
+                                class="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-500">
+                            <span class="material-icons text-base" aria-hidden="true">check</span>
+                            Confirmar y agregar
+                        </button>
+                    </div>
+                </div>
+            </template>
+        </div>
     </div>
 </section>
 
@@ -531,6 +697,7 @@ document.addEventListener('alpine:init', function () {
             semiDoc: 0,
             semiUni: 0,
             opFilas: [],
+            antFilas: [],
             parseQty: function (v) {
                 var n = parseInt(String(v || '0').trim(), 10);
                 return isNaN(n) || n < 0 ? 0 : n;
@@ -541,11 +708,59 @@ document.addEventListener('alpine:init', function () {
             get semiUnidades() {
                 return this.unidadesDest(this.semiDoc, this.semiUni);
             },
+            totalAnt: function () {
+                var self = this;
+                return (this.antFilas || []).reduce(function (acc, f) {
+                    return acc + self.unidadesDest(f.docenas, f.pares);
+                }, 0);
+            },
             totalOtras: function () {
                 var self = this;
-                return (this.opFilas || []).reduce(function (acc, f) {
+                var opTotal = (this.opFilas || []).reduce(function (acc, f) {
                     return acc + self.unidadesDest(f.seg2daDoc, f.seg2daUni) + self.unidadesDest(f.scrapDoc, f.scrapUni);
                 }, 0);
+                return opTotal + this.totalAnt();
+            },
+            saldoRestantePara2daAnt: function () {
+                var usado = this.semiUnidades + this.totalOtras();
+                return Math.max(0, this.saldo - usado);
+            },
+            nombreInput2daAnt: function (af, parte) {
+                var base = 'seg2da_ant_' + this.idArt + '_op_' + af.id_operario + '_t_' + af.id_mpr_turno;
+                if (af.id_mpr_linea) {
+                    base += '_l_' + af.id_mpr_linea;
+                }
+                return base + '_' + parte;
+            },
+            onAgregar2daAnt: function (detail) {
+                if (!detail || Number(detail.idArt) !== Number(this.idArt) || !detail.item) {
+                    return;
+                }
+                var it = detail.item;
+                var key = it.id_operario + '_' + it.id_mpr_turno + '_' + (it.id_mpr_linea || 0);
+                var existente = this.antFilas.find(function (f) { return f.key === key; });
+                if (existente) {
+                    var totalPrev = this.unidadesDest(existente.docenas, existente.pares);
+                    var totalNuevo = totalPrev + this.unidadesDest(it.docenas, it.pares);
+                    existente.docenas = Math.floor(totalNuevo / this.upd);
+                    existente.pares = totalNuevo % this.upd;
+                } else {
+                    this.antFilas.push({
+                        key: key,
+                        id_operario: it.id_operario,
+                        operario_nombre: it.operario_nombre,
+                        id_mpr_turno: it.id_mpr_turno,
+                        turno_nombre: it.turno_nombre,
+                        id_mpr_linea: it.id_mpr_linea,
+                        linea_nombre: it.linea_nombre,
+                        fecha_parte_str: it.fecha_parte_str,
+                        docenas: this.parseQty(it.docenas),
+                        pares: this.parseQty(it.pares)
+                    });
+                }
+            },
+            quitar2daAnt: function (idx) {
+                this.antFilas.splice(idx, 1);
             },
             get excede() {
                 if (this.soloLectura) { return false; }
@@ -573,9 +788,23 @@ document.addEventListener('alpine:init', function () {
                     el.value = String(n);
                 }
             },
-            initOpFilas: function (seed) {
+            initOpFilas: function (seed, seedAnt) {
                 var self = this;
                 var upd = this.upd;
+                this.antFilas = (seedAnt || []).map(function (a) {
+                    return {
+                        key: a.id_operario + '_' + a.id_mpr_turno + '_' + (a.id_mpr_linea || 0),
+                        id_operario: a.id_operario,
+                        operario_nombre: a.operario_nombre,
+                        id_mpr_turno: a.id_mpr_turno,
+                        turno_nombre: a.turno_nombre,
+                        id_mpr_linea: a.id_mpr_linea,
+                        linea_nombre: a.linea_nombre,
+                        fecha_parte_str: a.fecha_parte_str,
+                        docenas: self.parseQty(a.docenas),
+                        pares: self.parseQty(a.pares)
+                    };
+                });
                 this.opFilas = (seed || []).map(function (s) {
                     var s2 = s.seg2da || 0;
                     var sc = s.scrap || 0;
@@ -609,7 +838,30 @@ document.addEventListener('alpine:init', function () {
             excedidas: {},
             fechaIso: '',
             hayFilasEditables: {{ hay_filas_editables|yesno:"true,false" }},
+            tejedoresAntMap: {},
+            updModal: {{ unidades_por_docena_clasificacion|default:12 }},
+            modal2daAnt: {
+                abierto: false,
+                paso: 'seleccion',
+                idArt: null,
+                codigo: '',
+                descripcion: '',
+                saldoDisponible: 0,
+                opciones: [],
+                selectedIdx: '0',
+                docenas: 0,
+                pares: 0,
+                error: ''
+            },
             init: function () {
+                var elAnt = document.getElementById('cc-tejedores-anteriores');
+                if (elAnt) {
+                    try {
+                        this.tejedoresAntMap = JSON.parse(elAnt.textContent || '{}') || {};
+                    } catch (_) {
+                        this.tejedoresAntMap = {};
+                    }
+                }
                 var raw = '{{ fecha_hoy|escapejs }}';
                 if (raw && raw.indexOf('/') > -1) {
                     var p = raw.split('/');
@@ -653,6 +905,78 @@ document.addEventListener('alpine:init', function () {
             setExcede: function (id, val) { this.excedidas[id] = val; },
             get hayExcedida() {
                 return Object.values(this.excedidas).some(function (v) { return v; });
+            },
+            abrirModal2daAnt: function (detail) {
+                if (!detail || !detail.idArt) { return; }
+                var opciones = this.tejedoresAntMap[String(detail.idArt)] || [];
+                this.modal2daAnt = {
+                    abierto: true,
+                    paso: 'seleccion',
+                    idArt: detail.idArt,
+                    codigo: detail.codigo || '',
+                    descripcion: detail.descripcion || '',
+                    saldoDisponible: Math.max(0, parseInt(detail.saldoDisponible, 10) || 0),
+                    opciones: opciones,
+                    selectedIdx: '0',
+                    docenas: 0,
+                    pares: 0,
+                    error: ''
+                };
+            },
+            cerrarModal2daAnt: function () {
+                this.modal2daAnt.abierto = false;
+                this.modal2daAnt.error = '';
+            },
+            opcionSeleccionada2daAnt: function () {
+                var idx = parseInt(this.modal2daAnt.selectedIdx, 10);
+                if (isNaN(idx) || idx < 0 || idx >= this.modal2daAnt.opciones.length) {
+                    return this.modal2daAnt.opciones[0] || { operario_nombre: '-', turno_nombre: '-', linea_nombre: '-', fecha_parte_str: '-' };
+                }
+                return this.modal2daAnt.opciones[idx];
+            },
+            totalModal2daAnt: function () {
+                var d = parseInt(this.modal2daAnt.docenas, 10);
+                var p = parseInt(this.modal2daAnt.pares, 10);
+                d = isNaN(d) || d < 0 ? 0 : d;
+                p = isNaN(p) || p < 0 ? 0 : p;
+                return d * this.updModal + p;
+            },
+            continuarModal2daAnt: function () {
+                var total = this.totalModal2daAnt();
+                if (total <= 0) {
+                    this.modal2daAnt.error = 'Ingresá una cantidad mayor a cero en docenas o pares.';
+                    return;
+                }
+                if (total > this.modal2daAnt.saldoDisponible) {
+                    this.modal2daAnt.error = 'La cantidad (' + total + ' pares) supera el saldo disponible en Producción (' + this.modal2daAnt.saldoDisponible + ' pares).';
+                    return;
+                }
+                this.modal2daAnt.error = '';
+                this.modal2daAnt.paso = 'confirmar';
+            },
+            confirmarModal2daAnt: function () {
+                var op = this.opcionSeleccionada2daAnt();
+                var d = parseInt(this.modal2daAnt.docenas, 10);
+                var p = parseInt(this.modal2daAnt.pares, 10);
+                d = isNaN(d) || d < 0 ? 0 : d;
+                p = isNaN(p) || p < 0 ? 0 : p;
+                window.dispatchEvent(new CustomEvent('cc-agregar-2da-ant', {
+                    detail: {
+                        idArt: this.modal2daAnt.idArt,
+                        item: {
+                            id_operario: op.id_operario,
+                            operario_nombre: op.operario_nombre,
+                            id_mpr_turno: op.id_mpr_turno,
+                            turno_nombre: op.turno_nombre,
+                            id_mpr_linea: op.id_mpr_linea,
+                            linea_nombre: op.linea_nombre,
+                            fecha_parte_str: op.fecha_parte_str,
+                            docenas: d,
+                            pares: p
+                        }
+                    }
+                }));
+                this.cerrarModal2daAnt();
             },
             onSubmit: function (e) {
                 e.preventDefault();
