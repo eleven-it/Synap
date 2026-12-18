@@ -151,6 +151,8 @@ PERMISOS_POR_MODULO = {
     "Stock": [
         ("stock.ver", "Ver módulo Stock"),
         ("stock.crear_movimiento", "Crear movimiento de stock"),
+        ("stock.transferencia.recibir", "Validar recepción de transferencias del depósito"),
+        ("stock.transferencia.directa", "Impactar transferencias sin recepción"),
         ("stock.consultas", "Consultas y anulaciones de stock"),
         ("stock.ref_movstock", "ABM referencia de movimiento de stock"),
         ("stock.informes", "Informes de stock"),
