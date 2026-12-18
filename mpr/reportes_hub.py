@@ -12,6 +12,7 @@ GRUPOS_REPORTES: Dict[str, Dict[str, Any]] = {
         "label": "Producción",
         "reportes": {
             "resumen_diario": "Resumen diario",
+            "compras_medias_semi": "Compras / Fasón a Semi",
             "operario": "Por operario",
             "operario_mensual": "Por operario (mensual)",
             "operario_maquina": "Por operario y máquina",
@@ -59,6 +60,7 @@ UMBRAL_PENDIENTE_CRITICO = 50
 
 PARTIALS: Dict[Tuple[str, str], str] = {
     ("produccion", "resumen_diario"): "mpr/reportes/partials/resumen_diario.html",
+    ("produccion", "compras_medias_semi"): "mpr/reportes/partials/compras_medias_semi.html",
     ("produccion", "operario"): "mpr/reportes/partials/operario.html",
     ("produccion", "operario_mensual"): "mpr/reportes/partials/operario_mensual.html",
     ("produccion", "operario_maquina"): "mpr/reportes/partials/operario_maquina.html",
@@ -79,6 +81,12 @@ CSV_COLUMNAS: Dict[Tuple[str, str], List[Tuple[str, str]]] = {
     ("produccion", "resumen_diario"): [
         ("fecha_display", "Día"),
         ("parte", "Producción registrada"),
+    ],
+    ("produccion", "compras_medias_semi"): [
+        ("fecha_display", "Día"),
+        ("origen_display", "Origen / Proveedor"),
+        ("comprobante_display", "Comprobante"),
+        ("pares_compra", "Ingresos a Semi"),
     ],
     ("produccion", "operario"): [
         ("operario", "Operario"),
