@@ -264,27 +264,38 @@ def auditar_cc_dia(cursor, fecha: date) -> Dict[str, Any]:
             )
     deficit.sort(key=lambda x: -x["faltante"])
 
-    # CC sin parte (art×op×turno)
+    # CC sin parte del día: distinguir Semi consolidado, 2da de días anteriores (cantidad_extra) y huérfanos reales
     huérfanos = []
+    cc_dias_anteriores = []
+    cc_semi_consolidado = []
     for k, cval in cls.items():
         if k not in fab and cval > 0.01:
-            huérfanos.append(
-                {
-                    "id_articulo": k[0],
-                    "id_operario": k[1],
-                    "id_mpr_turno": k[2],
-                    "clasificado": round(cval, 2),
-                }
-            )
+            eval_extra = extra_map.get(k, 0.0)
+            item = {
+                "id_articulo": k[0],
+                "id_operario": k[1],
+                "id_mpr_turno": k[2],
+                "clasificado": round(cval, 2),
+                "cantidad_extra_ledger": round(eval_extra, 2),
+            }
+            if k[1] in (None, 0) and k[2] in (None, 0):
+                cc_semi_consolidado.append(item)
+            elif k[1] not in (None, 0) and eval_extra >= cval - 0.01:
+                cc_dias_anteriores.append(item)
+            else:
+                huérfanos.append(item)
     huérfanos.sort(key=lambda x: -x["clasificado"])
+    cc_dias_anteriores.sort(key=lambda x: -x["clasificado"])
+    cc_semi_consolidado.sort(key=lambda x: -x["clasificado"])
 
-    # Duplicados de clave lógica (mismo art×op×turno×destino con varios registros)
+    # Duplicados de clave lógica (excluye Semi consolidado sin operario, que admite cargas adicionales trazables en el mismo día)
     cursor.execute(
         """
         SELECT COUNT(*) AS n_grupos_dup FROM (
           SELECT id_articulo, id_operario, id_mpr_turno, tipo_destino
           FROM mpr_transicion_lote
           WHERE fecha_produccion=%s
+            AND NOT (tipo_destino = 'SemiElaborado' AND id_operario IS NULL)
           GROUP BY 1,2,3,4
           HAVING COUNT(*)>1
         ) x
@@ -299,6 +310,7 @@ def auditar_cc_dia(cursor, fecha: date) -> Dict[str, Any]:
                SUM(cantidad) qty
         FROM mpr_transicion_lote
         WHERE fecha_produccion=%s
+          AND NOT (tipo_destino = 'SemiElaborado' AND id_operario IS NULL)
         GROUP BY 1,2,3,4
         HAVING COUNT(*)>1
         ORDER BY n DESC
@@ -336,6 +348,9 @@ def auditar_cc_dia(cursor, fecha: date) -> Dict[str, Any]:
         "cls_lt_fab_top": deficit[:25],
         "cc_sin_parte_n": len(huérfanos),
         "cc_sin_parte_top": huérfanos[:25],
+        "cc_dias_anteriores_n": len(cc_dias_anteriores),
+        "cc_dias_anteriores_top": cc_dias_anteriores[:25],
+        "cc_semi_consolidado_n": len(cc_semi_consolidado),
         "delta_cls_fab": round(sum(cls.values()) - sum(fab.values()), 2),
         "dups_clave_n": n_dups,
         "dups_clave": dups,

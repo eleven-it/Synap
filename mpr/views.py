@@ -403,7 +403,10 @@ def _lineas_borrador_desde_payload_cc(
                 "cant_2da": Decimal("0"),
                 "cant_scrap": Decimal("0"),
             })
-        for linea in (datos or {}).get("lineas") or []:
+        for linea in (
+            list((datos or {}).get("lineas") or [])
+            + list((datos or {}).get("lineas_anteriores") or [])
+        ):
             if len(linea) not in (4, 5):
                 continue
             oid = to_int_or_none(linea[0])
@@ -7761,6 +7764,25 @@ class ClasificacionProduccionView(MprLoginRequiredMixin, MprEscritorioVerMixin, 
             "turno_nombre": "",
             "turnos_activos": [],
             "bloques": grilla.get("bloques", []),
+            "tejedores_anteriores_map": {
+                str(b["id_articulo"]): [
+                    {
+                        "id_operario": op["id_operario"],
+                        "operario_nombre": op["operario_nombre"],
+                        "id_mpr_turno": op["id_mpr_turno"],
+                        "turno_nombre": op["turno_nombre"],
+                        "id_mpr_linea": op["id_mpr_linea"],
+                        "linea_nombre": op["linea_nombre"],
+                        "fecha_parte_str": op["fecha_parte_str"],
+                        "cantidad_parte": op["cantidad_parte"],
+                        "cantidad_docenas": op["cantidad_docenas"],
+                        "cantidad_pares": op["cantidad_pares"],
+                    }
+                    for op in (b.get("tejedores_anteriores") or [])
+                ]
+                for b in (grilla.get("bloques") or [])
+                if b.get("id_articulo") is not None
+            },
             "filas": grilla.get("filas", []),
             "filas_vacio": grilla.get("filas_vacio", True),
             "hay_filas_editables": grilla.get("hay_filas_editables", False),
@@ -7839,7 +7861,10 @@ class RegistrarClasificacionProduccionView(MprLoginRequiredMixin, MprEscritorioV
             (to_decimal_or_none(datos.get("semi")) or Decimal("0")) > 0
             or any(
                 (to_decimal_or_none(ln[3]) or Decimal("0")) > 0
-                for ln in (datos.get("lineas") or [])
+                for ln in (
+                    list(datos.get("lineas") or [])
+                    + list(datos.get("lineas_anteriores") or [])
+                )
                 if len(ln) in (4, 5)
             )
             for datos in payload.values()

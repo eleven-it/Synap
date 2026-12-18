@@ -14393,6 +14393,33 @@ def reporte_mpr_operario_parte(
         fila["pct_apto"] = round(semi / fab * 100.0, 1) if fab > 0 else None
         fila["pct_scrap"] = round(scrap / fab * 100.0, 1) if fab > 0 else None
 
+    # Incluir operarios con clasificación CC en el período (ej. 2da de días anteriores)
+    # aunque no hayan tenido parte en el rango consultado.
+    vistos_op = {f.get("id_operario") for f in filas if f.get("id_operario") is not None}
+    for oid_cc, cdata in sorted(clasif_map.items()):
+        if oid_cc in vistos_op:
+            continue
+        semi_cc = int(float(cdata.get("semi") or 0))
+        segunda_cc = int(float(cdata.get("segunda") or 0))
+        scrap_cc = int(float(cdata.get("scrap") or 0))
+        if (semi_cc + segunda_cc + scrap_cc) <= 0:
+            continue
+        nombre_cc = str_or_default(cdata.get("operario_nombre"), "").strip() or f"Operario {oid_cc}"
+        filas.append({
+            "rank": len(filas) + 1,
+            "id_operario": oid_cc,
+            "operario": nombre_cc,
+            "unidades": 0,
+            "partes": 0,
+            "componentes": 0,
+            "pct_total": 0.0,
+            "semi": semi_cc,
+            "segunda": segunda_cc,
+            "scrap": scrap_cc,
+            "pct_apto": None,
+            "pct_scrap": None,
+        })
+
     return {
         "kpis": {
             "unidades_total": int(total_u),
@@ -19709,6 +19736,7 @@ def _transferir_etapa_en_cursor(
     tipo_destino: str,
     cantidad: Any,
     fecha: "Optional[date]" = None,
+    detalle_mov: Optional[str] = None,
 ) -> Tuple[bool, Optional[int], Optional[str], Optional[str]]:
     """Ejecuta una transición con un cursor existente, sin commit ni rollback."""
     from mpr.pipeline import validar_transicion
@@ -19777,7 +19805,11 @@ def _transferir_etapa_en_cursor(
     )
     comprobante = _formato_nro_comprobante_mstock(id_pv, numero_actual)
     fecha_mov = (fecha or date.today()).isoformat()
-    detalle = f"Transición MPR {tipo_origen}->{tipo_destino} art.{id_articulo}"
+    detalle = (
+        str(detalle_mov).strip()
+        if detalle_mov and str(detalle_mov).strip()
+        else f"Transición MPR {tipo_origen}->{tipo_destino} art.{id_articulo}"
+    )
     params_mov = [
         codigo_mov, comprobante, MOTIVO_OPP_TEXTO, fecha_mov,
         deposito_origen_id, deposito_destino_id, detalle, id_usuario,
