@@ -322,6 +322,7 @@ class ExecutiveDashboardResumenV45DetailAPIView(ExecutiveDashboardMixin, APIView
         gross = str(request.query_params.get("incluir_impuestos", "")).lower() in {"1", "true", "si"}
         mode = request.query_params.get("modo", "documentos")
         dimension = request.query_params.get("agrupar_por", "entidad")
+        cantidad_modo = request.query_params.get("cantidad_modo", "unidad")
         if mode not in {"documentos", "ranking", "comparacion"}:
             return Response({"detail": "Vista de detalle inválida."}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -330,7 +331,8 @@ class ExecutiveDashboardResumenV45DetailAPIView(ExecutiveDashboardMixin, APIView
                     list_resumen_v45_detail(cursor, filters, key=key, gross=gross)
                     if mode == "documentos" else
                     list_resumen_v45_ranking(cursor, filters, key=key, dimension=dimension,
-                                            gross=gross, compare=mode == "comparacion")
+                                            gross=gross, compare=mode == "comparacion",
+                                            cantidad_modo=cantidad_modo)
                 )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -426,7 +428,7 @@ class ExecutiveDashboardComercialVentasV45DetailAPIView(ExecutiveDashboardMixin,
         if disabled:
             return disabled
         kpi = request.query_params.get("kpi", "")
-        if kpi not in COMERCIAL_V45_DETAIL_KEYS:
+        if kpi not in COMERCIAL_V45_DETAIL_KEYS | {"ventas_extendidas"}:
             return Response({"detail": "Indicador desconocido."}, status=status.HTTP_400_BAD_REQUEST)
         filters, err = self._filters_or_error(request)
         if err:
@@ -434,13 +436,36 @@ class ExecutiveDashboardComercialVentasV45DetailAPIView(ExecutiveDashboardMixin,
         gross = str(request.query_params.get("incluir_impuestos", "")).lower() in {"1", "true", "si"}
         try:
             with legacy_cursor(filters.base_empresa) as cursor:
-                payload = list_comercial_v45_detail(
-                    cursor, filters, kpi=kpi, gross=gross,
-                    allow_cost=user_has_permission(request.user, "reports.view_managerial"),
-                    order=request.query_params.get("orden", "fecha_desc"),
-                )
+                if kpi == "ventas_extendidas":
+                    if not user_has_permission(request.user, "reports.view_managerial"):
+                        raise PermissionError("Sin permiso de costos.")
+                    from reports.services.executive_dashboard.ventas_extendidas_v45 import (
+                        list_ventas_extendidas, export_ventas_extendidas_xlsx,
+                    )
+                    order = request.query_params.get("orden", "fecha_desc")
+                    cantidad_modo = request.query_params.get("cantidad_modo", "unidad")
+                    if request.query_params.get("formato") == "xlsx":
+                        from django.http import FileResponse
+                        output = export_ventas_extendidas_xlsx(
+                            cursor, filters, order=order, cantidad_modo=cantidad_modo,
+                        )
+                        return FileResponse(output, as_attachment=True,
+                                            filename="ventas_extendidas.xlsx")
+                    payload = list_ventas_extendidas(
+                        cursor, filters, order=order, cantidad_modo=cantidad_modo,
+                    )
+                else:
+                    payload = list_comercial_v45_detail(
+                        cursor, filters, kpi=kpi, gross=gross,
+                        allow_cost=user_has_permission(request.user, "reports.view_managerial"),
+                        order=request.query_params.get("orden", "fecha_desc"),
+                        agrupacion=request.query_params.get("agrupacion", "renglon"),
+                        cantidad_modo=request.query_params.get("cantidad_modo", "unidad"),
+                    )
         except PermissionError:
             return Response({"detail": "Sin permiso de costos."}, status=status.HTTP_403_FORBIDDEN)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except LegacyReadError as exc:
             return self._legacy_error_response(exc)
         except Exception as exc:
@@ -506,18 +531,22 @@ class ExecutiveDashboardStockV45DetailAPIView(ExecutiveDashboardMixin, APIView):
             return disabled
         kpi = request.query_params.get("kpi", "")
         presentation = request.query_params.get("presentacion", "unidad")
-        if kpi not in STOCK_V45_KEYS or presentation not in {"unidad", "display", "bulto"}:
+        if kpi not in STOCK_V45_KEYS + ("lotes_proximos_vencer",) or presentation not in {"unidad", "display", "bulto"}:
             return Response({"detail": "Indicador o presentación desconocida."}, status=status.HTTP_400_BAD_REQUEST)
         filters, err = self._filters_or_error(request)
         if err:
             return err
         try:
             with legacy_cursor(filters.base_empresa) as cursor:
-                payload = list_stock_v45_detail(
-                    cursor, filters, kpi=kpi, presentation=presentation,
-                    allow_cost=user_has_permission(request.user, "reports.view_managerial"),
-                    order=request.query_params.get("orden", "fecha_desc"),
-                )
+                if kpi == "lotes_proximos_vencer":
+                    from reports.services.executive_dashboard.lotes_vencimiento import list_lotes_vencimiento
+                    payload = list_lotes_vencimiento(cursor, filters)
+                else:
+                    payload = list_stock_v45_detail(
+                        cursor, filters, kpi=kpi, presentation=presentation,
+                        allow_cost=user_has_permission(request.user, "reports.view_managerial"),
+                        order=request.query_params.get("orden", "fecha_desc"),
+                    )
         except PermissionError:
             return Response({"detail": "Sin permiso de costos."}, status=status.HTTP_403_FORBIDDEN)
         except LegacyReadError as exc:
@@ -564,7 +593,12 @@ class ExecutiveDashboardComprasV45DetailAPIView(ExecutiveDashboardMixin, APIView
             return Response({"detail": "Vista de compras inválida."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             with legacy_cursor(filters.base_empresa) as cursor:
-                payload = list_compras_v45_detail(cursor, filters, view=view)
+                payload = list_compras_v45_detail(
+                    cursor, filters, view=view,
+                    cantidad_modo=request.query_params.get("cantidad_modo", "unidad"),
+                )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except LegacyReadError as exc:
             return self._legacy_error_response(exc)
         except Exception as exc:
