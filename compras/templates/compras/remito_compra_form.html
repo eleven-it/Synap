@@ -74,7 +74,10 @@
     return isNaN(n) ? '0,00' : n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 }" x-init="csrfToken = $el.getAttribute('data-csrf') || ''">
-  <h1 class="text-2xl font-semibold text-gray-900 dark:text-white mb-6">Remito de Compra</h1>
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">Remito de Compra</h1>
+    <a href="{% url 'compras:control_entrada_lista' %}" class="rounded border border-blue-600 px-4 py-2 text-blue-700">Controlar entrada de OC</a>
+  </div>
   <!-- Tabs -->
   <div class="mb-6 border-b border-gray-200 dark:border-gray-700" role="tablist">
     <div class="flex gap-1">

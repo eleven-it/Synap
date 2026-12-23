@@ -16,12 +16,22 @@
     <h2 class="text-lg font-semibold">Validar lo recibido</h2>
     <p class="mb-2 text-sm text-slate-600 dark:text-slate-300">Podés confirmar cantidades iguales, menores, mayores o cero. Se registrará la diferencia en unidades base. El stock del origen y del destino se actualizará recién al confirmar.</p>
     <p class="mb-4 text-xs text-slate-500 dark:text-slate-400">Los saldos son los actuales al abrir esta página, en unidades base. Pueden cambiar; se vuelven a validar al confirmar.</p>
+    <div class="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-slate-900">
+      <label for="scan-code" class="block text-sm font-semibold">Contar con lector o código interno</label>
+      <div class="mt-1 flex flex-wrap gap-2">
+        <input id="scan-code" type="text" autocomplete="off" inputmode="text" class="min-w-48 flex-1 rounded-lg border border-slate-300 p-3 text-lg text-slate-900" placeholder="Escaneá EAN, código de sistema o manual">
+        <button id="scan-camera" type="button" class="rounded-lg border border-blue-700 px-4 py-3 text-blue-700">Cámara</button>
+      </div>
+      <p class="mt-1 text-xs">El primer código inicia el conteo desde cero para todos los artículos. Cada lectura suma las unidades de su presentación.</p>
+      <p id="scan-message" role="status" aria-live="polite" class="mt-1 text-sm font-semibold"></p>
+      <div id="scan-viewer" class="mt-2 hidden"><video id="scan-video" autoplay playsinline class="max-h-64 w-full"></video><button id="scan-close" type="button" class="mt-2 rounded border px-3 py-2">Cerrar cámara</button></div>
+    </div>
     <div class="overflow-x-auto">
       <table class="min-w-[1050px] w-full text-left text-sm">
         <thead class="bg-slate-100 text-xs uppercase dark:bg-slate-900"><tr><th class="p-2">Artículo</th><th class="p-2 text-right">Stock origen<br><span class="font-normal normal-case">{{ transferencia.nombre_origen }} · unid.</span></th><th class="p-2 text-right">Enviado</th><th class="p-2 text-right">Recibido</th><th class="p-2">Presentación</th><th class="p-2 text-right">Stock recepción<br><span class="font-normal normal-case">{{ transferencia.nombre_destino }} · unid.</span></th><th class="p-2 text-right">Diferencia (unid.)</th></tr></thead>
         <tbody>
           {% for linea in transferencia.renglones %}
-          <tr class="border-t border-slate-200 dark:border-slate-700" data-recepcion-linea data-enviado="{{ linea.unidades_enviadas }}">
+          <tr class="border-t border-slate-200 dark:border-slate-700" data-recepcion-linea data-enviado="{{ linea.unidades_enviadas }}" data-codigo-sistema="{{ linea.IDArt }}" data-codigo-articulo="{{ linea.CodigoArticulo }}" data-codigo-manual="{{ linea.codigos_escaneo.id_manual|default:'' }}" data-barra-unidad="{{ linea.codigos_escaneo.NroCodBarra|default:'' }}" data-barra-fraccion="{{ linea.codigos_escaneo.NroCodBarraF|default:'' }}" data-barra-display="{{ linea.codigos_escaneo.nro_cod_barra_display|default:'' }}" data-barra-bulto="{{ linea.codigos_escaneo.nro_cod_barra_bulto|default:'' }}">
             <td class="p-2"><strong>{{ linea.Descripcion|default:linea.CodigoArticulo }}</strong><span class="block text-xs text-slate-500">{{ linea.CodigoArticulo }} · #{{ linea.IDArt }}</span></td>
             <td class="p-2 text-right whitespace-nowrap font-semibold tabular-nums {% if linea.stock_origen_actual <= 0 %}text-amber-700 dark:text-amber-300{% endif %}">{{ linea.stock_origen_actual|floatformat:"-6g" }}</td>
             <td class="p-2 text-right whitespace-nowrap tabular-nums">{{ linea.Cantidad|floatformat:"-6g" }} {{ linea.tipo_unidad }}<span class="block text-xs text-slate-500">{{ linea.unidades_enviadas|floatformat:"-6g" }} unidades</span></td>
@@ -66,6 +76,79 @@
     const errorObservaciones = document.getElementById('error-observaciones');
     let confirmada = false;
     const rows = [...form.querySelectorAll('[data-recepcion-linea]')];
+    const scanInput = document.getElementById('scan-code');
+    const scanMessage = document.getElementById('scan-message');
+    let scanStarted = false;
+    function contarCodigo(raw) {
+      const codigo = String(raw || '').trim().toLowerCase();
+      if (!codigo) return;
+      const matches = rows.filter(row => [row.dataset.codigoSistema, row.dataset.codigoArticulo,
+        row.dataset.codigoManual, row.dataset.barraUnidad, row.dataset.barraFraccion,
+        row.dataset.barraDisplay, row.dataset.barraBulto].some(v => v && v.toLowerCase() === codigo));
+      if (matches.length !== 1) {
+        scanMessage.textContent = matches.length ? 'Código repetido en varios renglones: completá la cantidad manualmente.' : 'El código no pertenece a esta transferencia.';
+        scanMessage.className = 'mt-1 text-sm font-semibold text-red-700';
+        return;
+      }
+      const row = matches[0];
+      const select = row.querySelector('[data-tipo]');
+      const input = row.querySelector('[data-cantidad]');
+      const presentacion = codigo === (row.dataset.barraBulto || '').toLowerCase() ? 'Bulto'
+        : codigo === (row.dataset.barraDisplay || '').toLowerCase() ? 'Display' : 'Unidad';
+      const opcion = [...select.options].find(o => o.value === presentacion);
+      if (!opcion) {
+        scanMessage.textContent = `La presentación ${presentacion} no está habilitada para este artículo.`;
+        return;
+      }
+      if (!scanStarted) {
+        rows.forEach(item => { item.querySelector('[data-cantidad]').value = '0'; });
+        scanStarted = true;
+      }
+      const actual = Number(input.value || 0) * Number(select.selectedOptions[0].dataset.factor);
+      const suma = Number(opcion.dataset.factor);
+      const unidad = [...select.options].find(o => o.value === 'Unidad');
+      if (unidad) select.value = 'Unidad';
+      input.value = String((actual + suma) / Number(select.selectedOptions[0].dataset.factor));
+      scanMessage.textContent = `#${row.dataset.codigoSistema}: +${suma.toLocaleString('es-AR')} unidades`;
+      scanMessage.className = 'mt-1 text-sm font-semibold text-green-700';
+      scanInput.value = '';
+      scanInput.focus();
+      actualizar();
+    }
+    scanInput.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); contarCodigo(scanInput.value); }
+    });
+    let scanStream = null;
+    let scanCameraActive = false;
+    const scanVideo = document.getElementById('scan-video');
+    const scanViewer = document.getElementById('scan-viewer');
+    function cerrarCamara() {
+      scanCameraActive = false;
+      if (scanStream) scanStream.getTracks().forEach(track => track.stop());
+      scanStream = null;
+      scanVideo.srcObject = null;
+      scanViewer.classList.add('hidden');
+    }
+    document.getElementById('scan-close').addEventListener('click', cerrarCamara);
+    document.getElementById('scan-camera').addEventListener('click', async () => {
+      if (!('BarcodeDetector' in window)) { scanMessage.textContent = 'Esta cámara no admite lectura automática. Usá un lector o escribí el código.'; return; }
+      try {
+        const detector = new BarcodeDetector({formats:['ean_13','ean_8','code_128','code_39','upc_a','upc_e']});
+        scanStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+        scanVideo.srcObject = scanStream;
+        scanViewer.classList.remove('hidden');
+        scanCameraActive = true;
+        async function frame() {
+          if (!scanCameraActive) return;
+          try {
+            const found = await detector.detect(scanVideo);
+            if (found.length) { contarCodigo(found[0].rawValue); cerrarCamara(); return; }
+          } catch (_) { /* Esperar el siguiente fotograma. */ }
+          if (scanCameraActive) requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      } catch (_) { cerrarCamara(); scanMessage.textContent = 'No se pudo abrir la cámara.'; }
+    });
     rows.forEach(row => {
       const input = row.querySelector('[data-cantidad]');
       if (input.value !== '' && Number.isFinite(Number(input.value))) {

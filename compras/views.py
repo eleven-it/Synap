@@ -40,6 +40,7 @@ from core.services.administranet_compras import (
     limpiar_temporales_usuario,
 )
 from core.services.administranet_permisos_sistema import AdministraNETPermisosSistemaService
+from core.decorators import tiene_permiso
 from compras.forms import AltaRenglonRemitoForm, RemitoCompraCabeceraForm
 
 
@@ -107,6 +108,7 @@ def _modo_deposito_post(request):
 
 
 @require_http_methods(["GET", "POST"])
+@tiene_permiso("compras.crear")
 def remito_compra_form(request):
     """
     Formulario Remito de compra (paridad PRemito.frm).

@@ -5,6 +5,8 @@ Sin modelos Django; usa core.mysql_pool y base_empresa de sesión.
 Referencia: docs/general/ANALISIS_REMITOS_DE_COMPRA_PERSISTENCIA.md
 """
 import logging
+import zlib
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -17,6 +19,113 @@ from core.utils.administranet_types import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _remito_transaction(base_empresa, named_locks=None):
+    named_locks = named_locks if named_locks is not None else []
+    with get_connection(base_empresa) as conn:
+        conn.autocommit(False)
+        try:
+            yield conn
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            if named_locks:
+                lock_cursor = conn.cursor()
+                try:
+                    for name in reversed(named_locks):
+                        lock_cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
+                finally:
+                    lock_cursor.close()
+
+
+def _tomar_bloqueo(cursor, nombre, named_locks):
+    if nombre in named_locks:
+        return
+    cursor.execute("SELECT GET_LOCK(%s,10)", [nombre])
+    row = cursor.fetchone()
+    if not row or int(row[0]) != 1:
+        raise ValueError("No se pudo reservar el lote o la serie. Intentá nuevamente.")
+    named_locks.append(nombre)
+
+
+def _registrar_lote_remito(cursor, reng, id_art, deposito, entrada,
+                           contador, proveedor, named_locks):
+    codigo = str(reng.get("cod_lote") or "").strip()
+    vencimiento = to_date_or_none(reng.get("vto_lote"))
+    if not codigo or len(codigo) > 100 or not vencimiento:
+        raise ValueError("Completá lote y vencimiento antes de confirmar.")
+    try:
+        hash_lote = zlib.crc32(codigo.encode("latin1"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("El código de lote contiene caracteres no admitidos por administraNET.") from exc
+    _tomar_bloqueo(cursor, f"anet:lote:{id_art}:{hash_lote}", named_locks)
+    cursor.execute("""SELECT id_lote,fecha_vto_lote FROM lote
+                      WHERE cod_lote=%s AND id_articulo=%s AND anulado='No'
+                      FOR UPDATE""", [codigo,id_art])
+    rows = cursor.fetchall()
+    if len(rows) > 1:
+        raise ValueError("Hay lotes duplicados para este artículo.")
+    if rows:
+        id_lote = int(rows[0][0])
+        if rows[0][1] and to_date_or_none(rows[0][1]) != vencimiento:
+            raise ValueError("El lote ya existe con otro vencimiento.")
+        cursor.execute("""UPDATE lote SET stock_total_lote=COALESCE(stock_total_lote,0)+%s
+                          WHERE id_lote=%s""", [entrada,id_lote])
+    else:
+        cursor.execute("""INSERT INTO lote
+                          (cod_lote,fecha_vto_lote,id_articulo,tipo_lote,
+                           stock_total_lote,anulado,cod_movimiento_entrada,id_proveedor)
+                          VALUES (%s,%s,%s,'No Seriada',%s,'No',%s,%s)""",
+                       [codigo,vencimiento,id_art,entrada,contador,proveedor])
+        id_lote = cursor.lastrowid
+    cursor.execute("""SELECT id_lote_stock,stock_lote FROM lote_stock
+                      WHERE id_lote=%s AND id_deposito=%s FOR UPDATE""",
+                   [id_lote,deposito])
+    saldos = cursor.fetchall()
+    if len(saldos) > 1:
+        raise ValueError("Hay saldos duplicados para este lote y depósito.")
+    if saldos:
+        saldo = Decimal(str(saldos[0][1] or 0)) + entrada
+        cursor.execute("UPDATE lote_stock SET stock_lote=%s WHERE id_lote_stock=%s",
+                       [saldo,saldos[0][0]])
+    else:
+        saldo = entrada
+        cursor.execute("""INSERT INTO lote_stock(id_lote,stock_lote,id_deposito)
+                          VALUES (%s,%s,%s)""", [id_lote,saldo,deposito])
+    return id_lote, saldo
+
+
+def _registrar_serie_remito(cursor, reng, id_art, deposito, contador,
+                            proveedor, fecha, numero, id_stock, named_locks):
+    serie = str(reng.get("nro_serie") or "").strip()
+    if not serie or len(serie) > 120:
+        raise ValueError("Completá una serie por unidad antes de confirmar.")
+    vencimiento = to_date_or_none(reng.get("vto_serie"))
+    _tomar_bloqueo(cursor, "anet:serie:alta", named_locks)
+    cursor.execute("""SELECT id_serie_entrada FROM serie_entrada
+                      WHERE id_articulo=%s AND nro_serie=%s
+                        AND anulado='No' AND disponible='Si' LIMIT 1 FOR UPDATE""",
+                   [id_art,serie])
+    if cursor.fetchone():
+        raise ValueError(f"La serie {serie} ya está disponible en stock.")
+    cursor.execute("""INSERT INTO serie_entrada
+                      (anulado,codigo_mov_entrada,disponible,fecha,id_articulo,
+                       nro_serie,tipo_comprobante,vto_serie,id_deposito,codigo_mov_compra)
+                      VALUES ('No',%s,'Si',%s,%s,%s,'PRemito',%s,%s,%s)""",
+                   [contador,fecha,id_art,serie,vencimiento,deposito,contador])
+    id_serie = cursor.lastrowid
+    cursor.execute("""INSERT INTO serie_movimiento
+                      (anulado,codigo_mov_rem,fecha,nro_serie,tipo_comprobante,
+                       vto_serie,id_serie_entrada,id_articulo,tipo_comp_desc,
+                       id_proveedor,comprobante,nro_comprobante,modificado,
+                       id_stock,id_deposito)
+                      VALUES ('No',%s,%s,%s,'PRemito',%s,%s,%s,'Remito Compra',
+                              %s,'REM',%s,'No',%s,%s)""",
+                   [contador,fecha,serie,vencimiento,id_serie,id_art,proveedor,
+                    numero,id_stock,deposito])
 
 
 def buscar_proveedores(
@@ -177,7 +286,7 @@ def get_renglones_temporales(
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT Orden, IDArt, CodigoArticulo, Descripcion, Cantidad, CodDeposito,
+                SELECT Orden, IDArt, CodigoArticulo, Descripcion, Cantidad, CodDeposito, id_stock,
                        PrecioCostoxU, PrecioCostoxR, PrecioNetoxR, TipoIVA, Alicuota,
                        nro_oc, codmov_oc, imp_alicuota_iva, multiplicador_comp, multiplicador_vta,
                        cantidad_uni, id_manual, Detalle, impdesc_bonif, pordesc_bonif
@@ -249,11 +358,11 @@ def guardar_remito_compra(
     cabecera: Dict[str, Any],
     renglones: List[Dict[str, Any]],
     id_deposito_seleccion: int,
+    id_control: Optional[int] = None,
 ) -> tuple[Optional[Decimal], Optional[str]]:
     """
     Persiste remito de compra (paridad Guardar PRemito.frm).
-    Transacción 1: UPDATE codmov (incrementar CodigoMovimiento); Commit.
-    Transacción 2: INSERT cuentaproveedor; por cada renglón stock_deposito + stock; oc_remp; serie_entrada/serie_movimiento; Commit.
+    Una transacción: numeración, comprobante, saldo, pendiente de OC y relaciones.
     Devuelve (codigo_movimiento, error_message). Si error, (None, mensaje).
     """
     if not renglones:
@@ -281,33 +390,45 @@ def guardar_remito_compra(
     ceros_s = "000"[: max(0, 4 - len(str(nro_suc_int)))]
     num = f"{ceros_s}{nro_suc_int}-{ceros}{nro_int}"
 
-    # ----- Transacción 1: codmov -----
+    # Número, comprobante y cierre del control se confirman juntos.
+    named_locks = []
     try:
-        with get_connection(base_empresa) as conn:
-            conn.autocommit(False)
+        with _remito_transaction(base_empresa, named_locks) as conn:
             cursor = conn.cursor()
+            if id_control is not None:
+                cursor.execute("""SELECT codigo_oc,estado FROM synap_control_entrada_compra
+                                  WHERE id=%s FOR UPDATE""", [id_control])
+                control = cursor.fetchone()
+                if not control or control[1] != "En proceso":
+                    raise ValueError("El control ya fue confirmado o no existe.")
+                codigo_oc_control = Decimal(str(control[0]))
+                cursor.execute("""SELECT id_stock,SUM(unidades) FROM synap_control_entrada_lectura
+                                  WHERE id_control=%s AND anulada=0 GROUP BY id_stock""", [id_control])
+                cantidades_control = {int(k): Decimal(str(v)) for k, v in cursor.fetchall()}
+                cantidades_remito = {}
+                for reng in renglones:
+                    if to_decimal_or_none(reng.get("codmov_oc")) != codigo_oc_control:
+                        raise ValueError("El renglón no pertenece a la OC controlada.")
+                    id_stock = to_int_or_none(reng.get("id_stock"))
+                    if not id_stock:
+                        raise ValueError("Renglón de OC inválido.")
+                    base_renglon = to_decimal_or_none(reng.get("cantidad_base"))
+                    if base_renglon is None or base_renglon <= 0:
+                        raise ValueError("Cantidad controlada inválida.")
+                    cantidades_remito[id_stock] = cantidades_remito.get(id_stock, Decimal(0)) + base_renglon
+                if not cantidades_control or cantidades_control != cantidades_remito:
+                    raise ValueError("Las cantidades del remito no coinciden con las lecturas.")
+            cursor.execute("""SELECT 1 FROM cuentaproveedor WHERE TipoComprobante='REM'
+                              AND Codigo=%s AND NroComprobante=%s
+                              AND COALESCE(Anulado,'No')='No' LIMIT 1""", [codigo_prov, num])
+            if cursor.fetchone():
+                raise ValueError("Ya existe un remito de ese proveedor con ese número.")
             cursor.execute("SELECT CodigoMovimiento FROM codmov WHERE codigo = 1 FOR UPDATE")
             row = cursor.fetchone()
             if not row:
-                conn.rollback()
-                return None, "No se pudo obtener contador de movimiento"
+                raise ValueError("No se pudo obtener contador de movimiento")
             contador = (Decimal(str(row[0])) if row[0] is not None else Decimal(0)) + 1
             cursor.execute("UPDATE codmov SET CodigoMovimiento = %s WHERE codigo = 1", [contador])
-            conn.commit()
-            cursor.close()
-    except Exception as e:
-        logger.exception("Error transacción 1 codmov: %s", e)
-        try:
-            conn.rollback()
-        except Exception:
-            pass
-        return None, str(e)
-
-    # ----- Transacción 2: cuentaproveedor + stock + stock_deposito + oc_remp + series -----
-    try:
-        with get_connection(base_empresa) as conn:
-            conn.autocommit(False)
-            cursor = conn.cursor()
 
             # INSERT cuentaproveedor (campos mínimos paridad VB6)
             fecha = to_date_or_none(cabecera.get("fecha") or cabecera.get("Fecha"))
@@ -367,18 +488,60 @@ def guardar_remito_compra(
                 ],
             )
 
-            # Por cada renglón: stock_deposito (SELECT; UPDATE o INSERT) y stock (INSERT)
-            for reng in renglones:
+            # Por cada renglón: stock_deposito, stock, pendiente OC y relación.
+            vinculadas_oc = set()
+            for orden_remito, reng in enumerate(renglones, 1):
                 id_art = to_int_or_none(reng.get("IDArt") or reng.get("id_art"))
                 cantidad = to_decimal_or_none(reng.get("Cantidad") or reng.get("cantidad")) or Decimal(0)
                 cod_deposito = to_int_or_none(reng.get("CodDeposito") or reng.get("cod_deposito")) or id_deposito_seleccion
                 if id_art is None or cantidad <= 0:
-                    continue
-                multiplicador_comp = to_decimal_or_none(reng.get("multiplicador_comp") or reng.get("multiplicador_comp")) or Decimal(1)
+                    raise ValueError("Todos los renglones deben tener artículo y cantidad positiva.")
+                cursor.execute("SELECT lote,serie FROM articulo WHERE IDArt=%s", [id_art])
+                flags_articulo = cursor.fetchone()
+                if not flags_articulo:
+                    raise ValueError("Artículo inexistente en el remito.")
+                usa_lote = str(flags_articulo[0] or "No").strip().upper() == "SI"
+                usa_serie = str(flags_articulo[1] or "No").strip().upper() == "SI"
+                if usa_lote and not reng.get("cod_lote"):
+                    raise ValueError("El artículo requiere lote y vencimiento.")
+                if usa_serie and not reng.get("nro_serie"):
+                    raise ValueError("El artículo requiere número de serie.")
+                multiplicador_comp = to_decimal_or_none(reng.get("multiplicador_comp")) or Decimal(1)
                 entrada = cantidad * multiplicador_comp
+                cantidad_base = to_decimal_or_none(reng.get("cantidad_base"))
+                if cantidad_base is not None:
+                    if id_control is None or cantidad_base <= 0:
+                        raise ValueError("Cantidad base inválida.")
+                    entrada = cantidad_base
+                codmov_oc = to_decimal_or_none(reng.get("codmov_oc"))
+                id_stock_oc = None
+                pendiente = None
+                if codmov_oc:
+                    id_stock_oc = to_int_or_none(reng.get("id_stock"))
+                    if not id_stock_oc:
+                        raise ValueError("Falta el identificador del renglón de la OC.")
+                    cursor.execute("""SELECT COALESCE(cantidad_pendiente,Cantidad),IDArt,
+                                             COALESCE(cantidad_dividir,multiplicador_comp,1),
+                                             CodDeposito
+                                      FROM stockp WHERE id_stock=%s AND CodigoMovimiento=%s
+                                      AND COALESCE(anulado,'No')='No' FOR UPDATE""",
+                                   [id_stock_oc, codmov_oc])
+                    oc_row = cursor.fetchone()
+                    if not oc_row or int(oc_row[1]) != id_art:
+                        raise ValueError("El renglón de la OC ya no está disponible.")
+                    if int(oc_row[3]) != int(cod_deposito):
+                        raise ValueError("El depósito del remito debe coincidir con el de la OC.")
+                    pendiente = Decimal(str(oc_row[0]))
+                    factor_oc = Decimal(str(oc_row[2]))
+                    if factor_oc <= 0:
+                        raise ValueError("Factor de presentación inválido en la OC.")
+                    if cantidad_base is None:
+                        entrada = cantidad * factor_oc
+                    if entrada > pendiente:
+                        raise ValueError("La cantidad recibida supera el pendiente de la OC.")
 
                 cursor.execute(
-                    "SELECT id_articulo, id_deposito, saldo, saldo_pedido_proveedor FROM stock_deposito WHERE id_articulo = %s AND id_deposito = %s",
+                    "SELECT id_articulo, id_deposito, saldo, saldo_pedido_proveedor FROM stock_deposito WHERE id_articulo = %s AND id_deposito = %s FOR UPDATE",
                     [id_art, cod_deposito],
                 )
                 sd_row = cursor.fetchone()
@@ -386,7 +549,7 @@ def guardar_remito_compra(
                     nuevo_saldo = (Decimal(str(sd_row[2])) if sd_row[2] is not None else Decimal(0)) + entrada
                     saldo_ped_prov = (Decimal(str(sd_row[3])) if sd_row[3] is not None else Decimal(0))
                     if reng.get("nro_oc") or reng.get("codmov_oc"):
-                        saldo_ped_prov += cantidad
+                        saldo_ped_prov = max(Decimal(0), saldo_ped_prov - entrada)
                     cursor.execute(
                         "UPDATE stock_deposito SET saldo = %s, saldo_pedido_proveedor = %s WHERE id_articulo = %s AND id_deposito = %s",
                         [nuevo_saldo, saldo_ped_prov, id_art, cod_deposito],
@@ -397,7 +560,7 @@ def guardar_remito_compra(
                         INSERT INTO stock_deposito (id_articulo, id_deposito, saldo, saldo_pedido_proveedor)
                         VALUES (%s, %s, %s, %s)
                         """,
-                        [id_art, cod_deposito, entrada, cantidad if (reng.get("nro_oc") or reng.get("codmov_oc")) else 0],
+                        [id_art, cod_deposito, entrada, 0],
                     )
 
                 descripcion = str_or_default(reng.get("Descripcion") or reng.get("descripcion"), "")
@@ -406,8 +569,23 @@ def guardar_remito_compra(
                 precio_costo_r = to_decimal_or_none(reng.get("PrecioCostoxR") or reng.get("precio_costo_r")) or (precio_costo_u * cantidad)
                 tipo_iva = str_or_default(reng.get("TipoIVA") or reng.get("tipo_iva"), "")
                 alicuota = to_decimal_or_none(reng.get("Alicuota") or reng.get("alicuota")) or Decimal(0)
-                codmov_oc = to_decimal_or_none(reng.get("codmov_oc"))
                 nro_oc = str_or_default(reng.get("nro_oc"), "")
+                if codmov_oc:
+                    restante = pendiente - entrada
+                    cursor.execute("""UPDATE stockp SET cantidad_pendiente=%s,
+                                      cantidad_entregada=COALESCE(cantidad_entregada,0)+%s,
+                                      remitido_facturado=%s WHERE id_stock=%s""",
+                                   [restante, entrada, "Si" if restante == 0 else "No", id_stock_oc])
+
+                id_lote = None
+                saldo_lote = None
+                if usa_lote:
+                    id_lote, saldo_lote = _registrar_lote_remito(
+                        cursor, reng, id_art, cod_deposito, entrada,
+                        contador, codigo_prov, named_locks,
+                    )
+                if usa_serie and entrada != 1:
+                    raise ValueError("Cada serie debe corresponder a una unidad.")
 
                 cursor.execute(
                     """
@@ -415,27 +593,48 @@ def guardar_remito_compra(
                         Fecha, CodigoArticulo, Descripcion, PrecioCostoxU, PrecioCostoxR, Cantidad, Entrada,
                         TipoComp, CodigoMovimiento, CodigoCP, Tipo, anulado, Comprobante, NroComprobante,
                         CodDeposito, TipoIVA, Alicuota, IdUsuario, codSucursal, IDArt, NroRemito, codmov_remito,
-                        NroPedido, codmov_pedido
+                        NroPedido, codmov_pedido, Orden, id_stockp,
+                        id_lote, stock_lote_deposito
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, 'Remito Entrada', %s, %s, 'Proveedor', 'No', 'REM', %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s
                     )
                     """,
                     [
                         fecha, codigo_articulo, descripcion, precio_costo_u, precio_costo_r, cantidad, entrada,
                         contador, codigo_prov, num, cod_deposito, tipo_iva, alicuota, id_usuario, cod_sucursal,
                         id_art, num, contador, nro_oc or None, codmov_oc,
+                        orden_remito, id_stock_oc, id_lote, saldo_lote,
                     ],
                 )
+                if usa_serie:
+                    _registrar_serie_remito(
+                        cursor, reng, id_art, cod_deposito, contador,
+                        codigo_prov, fecha, num, cursor.lastrowid, named_locks,
+                    )
 
                 # oc_remp si viene de OC
-                if codmov_oc is not None and codmov_oc != 0:
+                if codmov_oc is not None and codmov_oc != 0 and codmov_oc not in vinculadas_oc:
                     cursor.execute(
                         "INSERT INTO oc_remp (codigo_movimiento_remp, codigo_movimiento_oc, anulado) VALUES (%s, %s, 'No')",
                         [contador, codmov_oc],
                     )
+                    vinculadas_oc.add(codmov_oc)
 
-            # GuardarSerie: INSERT serie_entrada y serie_movimiento desde serie_entrada_temp (simplificado: si no hay series, no insertar)
+            for codigo_oc in vinculadas_oc:
+                cursor.execute("""SELECT COUNT(*) FROM stockp WHERE CodigoMovimiento=%s
+                                  AND COALESCE(anulado,'No')='No'
+                                  AND COALESCE(cantidad_pendiente,Cantidad)>0
+                                  AND UPPER(TRIM(COALESCE(remitido_facturado,'No'))) <> 'SI'""",
+                               [codigo_oc])
+                nuevo_estado = "Parcial" if cursor.fetchone()[0] else "En Remito"
+                cursor.execute("""UPDATE cuentaproveedor SET Estado=%s
+                                  WHERE CodigoMovimiento=%s AND TipoComprobante='OC'
+                                  AND COALESCE(anulado,'No')='No'""",
+                               [nuevo_estado, codigo_oc])
+
+            # Nunca confirmar silenciosamente un remito con series sin persistirlas.
             cursor.execute(
                 """
                 SELECT id_articulo, orden, serie, id_serie_entrada
@@ -446,18 +645,32 @@ def guardar_remito_compra(
                 [id_usuario],
             )
             series_rows = cursor.fetchall()
-            for srow in series_rows:
-                pass  # Inserción serie_entrada/serie_movimiento según VB6 (opcional en primera entrega)
+            if series_rows:
+                raise ValueError("El remito contiene series pendientes de registrar; no se impactó el stock.")
+
+            if id_control is not None:
+                cursor.execute("""SELECT COUNT(*) FROM stockp WHERE CodigoMovimiento=%s
+                                  AND COALESCE(Anulado,'No')='No'
+                                  AND COALESCE(cantidad_pendiente,Cantidad)>0""",
+                               [codigo_oc_control])
+                resultado = "Parcial" if cursor.fetchone()[0] else "Completo"
+                observaciones = str(cabecera.get("observaciones_control") or "").strip()
+                if resultado == "Parcial" and not observaciones:
+                    raise ValueError("Explicá la diferencia para cerrar una recepción parcial.")
+                cursor.execute("""UPDATE synap_control_entrada_compra
+                                  SET estado='Confirmado',codigo_remito=%s,
+                                      fecha_confirmacion=NOW(),id_usuario_confirma=%s,
+                                      resultado=%s,observaciones=%s
+                                  WHERE id=%s AND estado='En proceso'""",
+                               [contador,id_usuario,resultado,observaciones,id_control])
+                if cursor.rowcount != 1:
+                    raise ValueError("El control ya fue confirmado.")
 
             conn.commit()
             cursor.close()
         return contador, None
     except Exception as e:
-        logger.exception("Error transacción 2 remito compra: %s", e)
-        try:
-            conn.rollback()
-        except Exception:
-            pass
+        logger.exception("Error al guardar remito de compra: %s", e)
         return None, str(e)
 
 
@@ -646,8 +859,7 @@ def importar_comprobante_remito(
     id_dep = to_int_or_none(id_deposito_usuario)
 
     try:
-        with get_connection(base_empresa) as conn:
-            conn.autocommit(False)
+        with _remito_transaction(base_empresa) as conn:
             cursor = conn.cursor()
 
             if tipo == "oc":
@@ -665,9 +877,12 @@ def importar_comprobante_remito(
                            sp.TipoIVA, sp.Alicuota, sp.imp_alicuota_iva, sp.CodDeposito, sp.tipo_art, sp.impdesc_bonif, sp.pordesc_bonif,
                            sp.Detalle, sp.id_manual, sp.multiplicador_comp, sp.multiplicador_vta, sp.cantidad_uni,
                            sp.id_unimed_comp, sp.id_presentacion_comp, sp.nombre_unimed_comp, sp.nombre_presentacion_comp,
-                           sp.impuesto_interno_subtotal, sp.NroPresupuesto, sp.codmov_presupuesto
+                           sp.impuesto_interno_subtotal, sp.NroPresupuesto, sp.codmov_presupuesto,
+                           sp.id_stock, sp.cantidad_dividir
                     FROM stockp sp
-                    WHERE sp.CodigoMovimiento = %s AND COALESCE(sp.remitido_facturado, 'No') = 'No'
+                    WHERE sp.CodigoMovimiento = %s AND COALESCE(sp.Anulado,'No')='No'
+                      AND COALESCE(sp.remitido_facturado, 'No') = 'No'
+                      AND COALESCE(sp.cantidad_pendiente,sp.Cantidad)>0
                     ORDER BY sp.Orden
                     """,
                     [cod_mov],
@@ -685,9 +900,15 @@ def importar_comprobante_remito(
                     cod_dep = to_int_or_none(r[18]) if len(r) > 18 else id_dep
                     if cod_dep is None:
                         cod_dep = id_dep or 0
-                    cantidad = to_decimal_or_none(r[3]) or Decimal(0)
-                    if cantidad <= 0:
+                    pendiente_base = to_decimal_or_none(r[3]) or Decimal(0)
+                    if pendiente_base <= 0:
                         continue
+                    factor = to_decimal_or_none(r[35]) or to_decimal_or_none(r[24]) or Decimal(1)
+                    if factor <= 0:
+                        raise ValueError("Factor de presentación inválido en la OC.")
+                    cantidad = pendiente_base / factor
+                    if cantidad != cantidad.quantize(Decimal("0.001")):
+                        raise ValueError("El pendiente de esta OC no puede representarse en la presentación de compra. Usá el control de entrada móvil en unidades.")
                     cursor.execute(
                         """
                         INSERT INTO cuerpostockp (
@@ -698,9 +919,9 @@ def importar_comprobante_remito(
                             impdesc_bonif, pordesc_bonif, nro_oc, codmov_oc, Detalle, id_manual,
                             multiplicador_comp, multiplicador_vta, cantidad_uni,
                             id_UniMed, id_presentacion, nombre_unimed, nombre_presentacion,
-                            impuesto_interno_subtotal, nro_presupuesto, codmov_presupuesto
+                            impuesto_interno_subtotal, nro_presupuesto, codmov_presupuesto, id_stock
                         ) VALUES (
-                            %s, %s, 'No', 0, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                            %s, %s, 'No', 0, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                         )
                         """,
                         [
@@ -718,6 +939,7 @@ def importar_comprobante_remito(
                             str_or_default(r[29], "") if len(r) > 29 else "", str_or_default(r[30], "") if len(r) > 30 else "",
                             to_decimal_or_none(r[31]) if len(r) > 31 else 0,
                             str_or_default(r[32], "") if len(r) > 32 else "", to_decimal_or_none(r[33]) if len(r) > 33 else None,
+                            to_int_or_none(r[34]),
                         ],
                     )
             else:
@@ -774,8 +996,4 @@ def importar_comprobante_remito(
         return True, None
     except Exception as e:
         logger.exception("importar_comprobante_remito: %s", e)
-        try:
-            conn.rollback()
-        except Exception:
-            pass
         return False, str(e)

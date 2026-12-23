@@ -1,0 +1,162 @@
+{% extends "base_app.html" %}
+{% block title %}Lecturas de entrada | Synap{% endblock %}
+{% block content %}
+<main class="max-w-5xl mx-auto p-3">
+  <a href="{% url 'compras:control_entrada_lista' %}">← Órdenes de compra</a>
+  {% if error %}<p role="alert" class="p-3 bg-red-100 text-red-800">{{ error }}</p>{% endif %}
+  {% for aviso in messages %}<p role="status" class="my-2 p-3 rounded bg-blue-50">{{ aviso }}</p>{% endfor %}
+  {% if control %}
+  <h1 class="text-2xl font-bold mt-3">OC {{ control.NroComprobante }}</h1>
+  <p>{{ control.proveedor }} · Control #{{ control.id }} · {{ control.estado }}</p>
+  <p class="text-sm mb-4">Cada lectura queda registrada con usuario y hora. El stock se actualiza al confirmar el remito.</p>
+  {% if control.estado == 'Confirmado' %}
+  <p class="p-3 rounded bg-green-100 text-green-900">Control {{ control.resultado }}. Remito #{{ control.codigo_remito }} confirmado por usuario {{ control.id_usuario_confirma }}.</p>
+  {% else %}
+  <form id="lectura" method="post" class="sticky top-0 z-10 bg-white p-3 border rounded shadow flex flex-wrap gap-2">
+    {% csrf_token %}
+    <input type="hidden" name="accion" value="leer">
+    <label class="flex-1 min-w-48">Código de barras o interno
+      <input id="codigo" name="codigo" autofocus autocomplete="off" required
+             class="w-full border rounded p-3 text-lg" placeholder="Escaneá o escribí el código">
+    </label>
+    <label class="w-24">Cantidad
+      <input name="cantidad" type="number" min="0.0001" step="any" value="1"
+             class="w-full border rounded p-3 text-lg text-right">
+    </label>
+    <label class="flex-1 min-w-32">Lote
+      <input name="cod_lote" class="w-full border rounded p-3" placeholder="Si el artículo usa lote">
+    </label>
+    <label class="flex-1 min-w-36">Vencimiento lote
+      <input name="vto_lote" type="date" class="w-full border rounded p-3">
+    </label>
+    <label class="flex-1 min-w-32">Número de serie
+      <input name="nro_serie" class="w-full border rounded p-3" placeholder="Una serie por unidad">
+    </label>
+    <label class="flex-1 min-w-36">Vencimiento serie
+      <input name="vto_serie" type="date" class="w-full border rounded p-3">
+    </label>
+    <button class="self-end rounded bg-blue-700 text-white px-5 py-3">Sumar</button>
+  </form>
+  <button id="abrir-camara" type="button" class="my-2 rounded border px-4 py-2">Escanear con cámara</button>
+  <div id="visor-camara" class="hidden rounded border p-2">
+    <video id="video-camara" autoplay playsinline class="w-full max-h-72"></video>
+    <button id="cerrar-camara" type="button" class="rounded border px-4 py-2">Cerrar cámara</button>
+  </div>
+  <p id="mensaje" role="status" aria-live="polite" class="my-3"></p>
+  {% endif %}
+  <div class="overflow-x-auto">
+    <table class="w-full bg-white text-sm">
+      <thead><tr class="border-b"><th class="p-2 text-left">Artículo</th><th class="p-2 text-right">Pendiente</th><th class="p-2 text-right">Leído</th><th class="p-2 text-right">Faltante</th></tr></thead>
+      <tbody>
+      {% for l in lineas %}
+      <tr class="border-b">
+        <td class="p-2"><strong>{{ l.NombreArticulo }}</strong><br><small>#{{ l.IDArt }} · {{ l.id_manual }} · {{ l.NroCodBarraF }}{% if l.lote == 'Si' %} · Requiere lote{% endif %}{% if l.serie == 'Si' %} · Requiere serie{% endif %}</small></td>
+        <td class="p-2 text-right">{{ l.pendiente }}</td>
+        <td class="p-2 text-right">{{ l.leido }}</td>
+        <td class="p-2 text-right">{{ l.faltante }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if control.estado == 'En proceso' and puede_confirmar %}
+  <form method="post" action="{% url 'compras:control_entrada_confirmar' control.id %}" class="mt-5 p-4 border rounded bg-white space-y-3">
+    {% csrf_token %}
+    <h2 class="font-bold">Confirmar remito y actualizar stock</h2>
+    <p class="text-sm">Podés cerrar una recepción parcial. Las unidades que faltan seguirán pendientes en la OC.</p>
+    <div class="flex flex-wrap gap-3">
+      <label class="flex-1 min-w-32">Punto de venta<input name="nro_suc" required inputmode="numeric" pattern="[0-9]+" class="w-full border rounded p-3" placeholder="0001"></label>
+      <label class="flex-1 min-w-32">Número de remito<input name="nro" required inputmode="numeric" pattern="[0-9]+" class="w-full border rounded p-3" placeholder="00000001"></label>
+      <label class="flex-1 min-w-48">Depósito receptor
+        <select name="id_deposito" required class="w-full border rounded p-3">
+          <option value="">Seleccioná...</option>
+          {% for d in depositos %}{% if d.CodDeposito == control.deposito_oc %}<option value="{{ d.CodDeposito }}" selected>{{ d.NombreDeposito }}</option>{% endif %}{% endfor %}
+        </select>
+      </label>
+    </div>
+    <label class="block">Observaciones si faltan unidades
+      <textarea name="observaciones" class="w-full border rounded p-3" rows="2" placeholder="Explicá la recepción parcial"></textarea>
+    </label>
+    <button type="submit" class="rounded bg-green-700 text-white px-5 py-3">Confirmar recepción</button>
+  </form>
+  {% endif %}
+  <h2 class="font-bold mt-5">Últimas lecturas</h2>
+  <div class="space-y-2">
+    {% for l in lecturas %}
+    <form class="deshacer p-2 border rounded flex justify-between gap-2" method="post">
+      {% csrf_token %}<input type="hidden" name="accion" value="deshacer">
+      <input type="hidden" name="id_lectura" value="{{ l.id }}">
+      <span>{{ l.codigo }} · {{ l.unidades }} unidades · {{ l.presentacion }}{% if l.cod_lote %} · lote {{ l.cod_lote }}{% endif %}{% if l.nro_serie %} · serie {{ l.nro_serie }}{% endif %} · usuario {{ l.id_usuario }} · {{ l.fecha|date:"d/m/Y H:i" }}</span>
+      {% if control.estado == 'En proceso' %}<button class="text-red-700 underline">Deshacer</button>{% endif %}
+    </form>
+    {% endfor %}
+  </div>
+  {% if control.estado == 'En proceso' %}
+  <script>
+    const scanForm = document.getElementById('lectura');
+    const message = document.getElementById('mensaje');
+    let stream = null;
+    let scanning = false;
+    const cameraBox = document.getElementById('visor-camara');
+    const cameraVideo = document.getElementById('video-camara');
+    function closeCamera() {
+      scanning = false;
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      stream = null;
+      cameraVideo.srcObject = null;
+      cameraBox.classList.add('hidden');
+    }
+    document.getElementById('cerrar-camara').addEventListener('click', closeCamera);
+    document.getElementById('abrir-camara').addEventListener('click', async () => {
+      if (!('BarcodeDetector' in window)) {
+        message.textContent = 'Esta cámara no admite lectura automática. Usá un lector USB/Bluetooth o escribí el código.';
+        return;
+      }
+      try {
+        const detector = new BarcodeDetector({formats:['ean_13','ean_8','code_128','code_39','upc_a','upc_e']});
+        stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+        cameraVideo.srcObject = stream;
+        cameraBox.classList.remove('hidden');
+        scanning = true;
+        async function frame() {
+          if (!scanning) return;
+          try {
+            const found = await detector.detect(cameraVideo);
+            if (found.length) {
+              document.getElementById('codigo').value = found[0].rawValue;
+              closeCamera();
+              scanForm.requestSubmit();
+              return;
+            }
+          } catch (_) { /* Esperar el siguiente fotograma. */ }
+          if (scanning) requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      } catch (error) {
+        closeCamera();
+        message.textContent = 'No se pudo abrir la cámara. Verificá el permiso del navegador.';
+      }
+    });
+    async function send(form) {
+      const button = form.querySelector('button');
+      button.disabled = true;
+      try {
+        const response = await fetch(location.href, {method:'POST', body:new FormData(form)});
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || 'No se pudo registrar.');
+        location.reload();
+      } catch(error) {
+        message.textContent = error.message;
+        message.className = 'my-3 p-3 bg-red-100 text-red-800';
+        button.disabled = false;
+        document.getElementById('codigo').focus();
+      }
+    }
+    scanForm.addEventListener('submit', event => {event.preventDefault(); send(scanForm);});
+    document.querySelectorAll('form.deshacer').forEach(form =>
+      form.addEventListener('submit', event => {event.preventDefault(); send(form);}));
+  </script>
+  {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

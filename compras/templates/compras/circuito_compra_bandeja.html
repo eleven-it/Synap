@@ -1,0 +1,51 @@
+{% extends "base_app.html" %}
+{% block title %}Compras | Synap{% endblock %}
+{% block content %}
+<main class="max-w-6xl mx-auto p-3 sm:p-5 space-y-4">
+  <header class="bg-slate-900 text-white rounded-xl p-5 flex flex-wrap gap-3 justify-between items-center">
+    <div><h1 class="text-2xl font-bold">Compras</h1>
+      <p>Presupuesto → Orden → Control de entrada → Remito</p></div>
+    <div class="flex gap-2 flex-wrap">
+      <a class="bg-white text-slate-900 rounded p-3" href="{% url 'compras:circuito_nuevo' %}">Nuevo presupuesto u OC</a>
+      <a class="border border-white rounded p-3" href="{% url 'compras:control_entrada_lista' %}">Control de entrada</a>
+    </div>
+  </header>
+  {% for aviso in messages %}<p role="status" class="p-3 rounded bg-blue-50">{{ aviso }}</p>{% endfor %}
+  <section class="bg-white border rounded-xl p-4">
+    <h2 class="text-xl font-bold mb-2">Presupuestos de compra</h2>
+    <div class="space-y-3">
+      {% for doc in presupuestos %}
+      <div class="border rounded-lg p-3 flex flex-wrap justify-between gap-3">
+        <div><strong>PRE {{ doc.NroComprobante }}</strong><br>{{ doc.proveedor }} · {{ doc.Fecha|date:"d/m/Y" }} · {{ doc.Estado }}<br>Total: $ {{ doc.ImporteCompra }}</div>
+        {% if doc.Estado == 'Pendiente' %}
+        <form method="post" action="{% url 'compras:circuito_convertir' doc.CodigoMovimiento %}" class="flex flex-wrap items-end gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="proveedor" value="{{ doc.Codigo }}">
+          <label>Punto de venta<input name="nro_suc" required inputmode="numeric" pattern="[0-9]+" class="block w-24 border rounded p-2"></label>
+          <label>Número OC<input name="nro" required inputmode="numeric" pattern="[0-9]+" class="block w-32 border rounded p-2"></label>
+          <label>Depósito<select name="deposito" required class="block border rounded p-2">
+            <option value="">Seleccioná...</option>
+            {% for d in depositos %}<option value="{{ d.CodDeposito }}">{{ d.NombreDeposito }}</option>{% endfor %}
+          </select></label>
+          <button class="rounded bg-blue-700 text-white p-2">Emitir OC</button>
+        </form>
+        {% endif %}
+      </div>
+      {% empty %}<p>No hay presupuestos.</p>{% endfor %}
+    </div>
+  </section>
+  <section class="bg-white border rounded-xl p-4">
+    <h2 class="text-xl font-bold mb-2">Órdenes de compra</h2>
+    <div class="space-y-2">
+      {% for doc in ordenes %}
+      <div class="border rounded-lg p-3 flex flex-wrap justify-between gap-2">
+        <div><strong>OC {{ doc.NroComprobante }}</strong><br>{{ doc.proveedor }} · {{ doc.Fecha|date:"d/m/Y" }} · {{ doc.Estado }} · $ {{ doc.ImporteCompra }}</div>
+        {% if doc.Estado == 'Pendiente' or doc.Estado == 'Parcial' %}
+        <a href="{% url 'compras:control_entrada_lista' %}" class="border border-blue-700 text-blue-700 rounded p-2 self-center">Controlar recepción</a>
+        {% endif %}
+      </div>
+      {% empty %}<p>No hay órdenes.</p>{% endfor %}
+    </div>
+  </section>
+</main>
+{% endblock %}

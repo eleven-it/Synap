@@ -1,0 +1,126 @@
+{% extends "base_app.html" %}
+{% block title %}Nueva compra | Synap{% endblock %}
+{% block content %}
+<main class="max-w-5xl mx-auto p-3 sm:p-5 space-y-4">
+  <a href="{% url 'compras:circuito_bandeja' %}">← Volver a compras</a>
+  <h1 class="text-2xl font-bold">Nuevo presupuesto u orden de compra</h1>
+  <p>El presupuesto y la OC no modifican el stock físico. La entrada se hace desde el control y el remito.</p>
+  {% for aviso in messages %}<p role="alert" class="p-3 bg-red-50 text-red-800 rounded">{{ aviso }}</p>{% endfor %}
+  <form id="compra" method="post" class="space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="proveedor" id="proveedor-id">
+    <input type="hidden" name="lineas" id="lineas-json">
+    <section class="bg-white border rounded-xl p-4 space-y-3">
+      <h2 class="font-bold">Comprobante</h2>
+      <div class="flex flex-wrap gap-3">
+        <label>Tipo<select name="tipo" class="block border rounded p-3"><option value="PRE">Presupuesto</option><option value="OC">Orden de compra directa</option></select></label>
+        <label>Punto de venta<input name="nro_suc" required inputmode="numeric" pattern="[0-9]+" class="block w-32 border rounded p-3"></label>
+        <label>Número<input name="nro" required inputmode="numeric" pattern="[0-9]+" class="block w-40 border rounded p-3"></label>
+        <label>Depósito<select name="deposito" required class="block border rounded p-3"><option value="">Seleccioná...</option>{% for d in depositos %}<option value="{{ d.CodDeposito }}">{{ d.NombreDeposito }}</option>{% endfor %}</select></label>
+      </div>
+      <label class="block">Proveedor
+        <input id="buscar-proveedor" autocomplete="off" class="block w-full border rounded p-3" placeholder="Nombre, CUIT o código">
+      </label>
+      <p id="proveedor-elegido" class="font-semibold"></p>
+      <div id="proveedores" class="border rounded max-h-48 overflow-y-auto hidden"></div>
+      <label class="block">Detalle<input name="detalle" class="block w-full border rounded p-3"></label>
+    </section>
+    <section class="bg-white border rounded-xl p-4 space-y-3">
+      <h2 class="font-bold">Artículos</h2>
+      <div class="flex gap-2">
+        <input id="buscar-articulo" autocomplete="off" class="flex-1 min-w-0 border rounded p-3" placeholder="Escaneá EAN o buscá código, nombre">
+        <button type="button" id="abrir-camara" class="border rounded px-3">Cámara</button>
+      </div>
+      <div id="visor-camara" class="hidden"><video id="video-camara" autoplay playsinline class="w-full max-h-72"></video><button type="button" id="cerrar-camara" class="border rounded p-2">Cerrar</button></div>
+      <div id="articulos" class="border rounded max-h-52 overflow-y-auto hidden"></div>
+      <div class="overflow-x-auto"><table class="min-w-full text-sm">
+        <thead><tr class="bg-slate-100"><th class="p-2 text-left">Artículo</th><th class="p-2 text-right">Cantidad</th><th class="p-2">Presentación</th><th class="p-2 text-right">Costo unitario</th><th class="p-2">Quitar</th></tr></thead>
+        <tbody id="renglones"></tbody>
+      </table></div>
+      <p id="sin-renglones">Agregá al menos un artículo.</p>
+    </section>
+    <p id="mensaje" role="alert" class="text-red-700"></p>
+    <button class="bg-blue-700 text-white rounded px-5 py-3">Guardar comprobante</button>
+  </form>
+</main>
+<script>
+  const searchUrl = '{% url "compras:circuito_buscar" %}';
+  const proveedorInput = document.getElementById('buscar-proveedor');
+  const articuloInput = document.getElementById('buscar-articulo');
+  const proveedorList = document.getElementById('proveedores');
+  const articuloList = document.getElementById('articulos');
+  const cuerpo = document.getElementById('renglones');
+  const lineas = [];
+  let timer;
+  async function buscar(tipo, valor) {
+    const url = `${searchUrl}?tipo=${encodeURIComponent(tipo)}&q=${encodeURIComponent(valor)}`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('No se pudo buscar.');
+    return (await response.json()).resultados;
+  }
+  function elegirProveedor(p) {
+    document.getElementById('proveedor-id').value = p.Codigo;
+    document.getElementById('proveedor-elegido').textContent = `${p.Nombre} · ${p.CUIT || ''}`;
+    proveedorInput.value = p.Nombre;
+    proveedorList.classList.add('hidden');
+  }
+  function agregarArticulo(a) {
+    lineas.push({id_art:a.IDArt,cantidad:'1',presentacion:'Unidad',costo:String(a.PrecioCosto || 0)});
+    const index = lineas.length-1;
+    const tr = document.createElement('tr');
+    tr.className = 'border-b';
+    const nombre = document.createElement('td');
+    nombre.className = 'p-2';
+    nombre.textContent = `#${a.IDArt} · ${a.id_manual || ''} · ${a.NombreArticulo}`;
+    tr.appendChild(nombre);
+    const cantidadTd = document.createElement('td'); cantidadTd.className='p-2';
+    const cantidad = document.createElement('input'); cantidad.type='number'; cantidad.step='0.001'; cantidad.min='0.001'; cantidad.value='1'; cantidad.required=true; cantidad.className='w-24 border rounded p-2 text-right';
+    cantidad.addEventListener('input',()=>{lineas[index].cantidad=cantidad.value;}); cantidadTd.appendChild(cantidad); tr.appendChild(cantidadTd);
+    const unidadTd = document.createElement('td'); unidadTd.className='p-2';
+    const unidad = document.createElement('select'); unidad.className='border rounded p-2';
+    ['Unidad','Display','Bulto'].forEach(texto=>{const opt=document.createElement('option'); opt.value=texto;opt.textContent=texto;unidad.appendChild(opt);});
+    unidad.addEventListener('change',()=>{lineas[index].presentacion=unidad.value;});unidadTd.appendChild(unidad);tr.appendChild(unidadTd);
+    const costoTd=document.createElement('td'); costoTd.className='p-2';
+    const costo=document.createElement('input');costo.type='number';costo.step='0.01';costo.min='0';costo.value=String(a.PrecioCosto || 0);costo.required=true;costo.className='w-28 border rounded p-2 text-right';
+    costo.addEventListener('input',()=>{lineas[index].costo=costo.value;});costoTd.appendChild(costo);tr.appendChild(costoTd);
+    const quitarTd=document.createElement('td');quitarTd.className='p-2';const quitar=document.createElement('button');quitar.type='button';quitar.textContent='Quitar';quitar.className='text-red-700 underline';
+    quitar.addEventListener('click',()=>{lineas[index]=null;tr.remove();document.getElementById('sin-renglones').hidden=lineas.some(Boolean);});quitarTd.appendChild(quitar);tr.appendChild(quitarTd);
+    cuerpo.appendChild(tr);document.getElementById('sin-renglones').hidden=true;
+    articuloInput.value='';articuloList.classList.add('hidden');articuloInput.focus();
+  }
+  function mostrarResultados(caja, resultados, texto, elegir) {
+    caja.replaceChildren();
+    resultados.forEach(r=>{const b=document.createElement('button');b.type='button';b.className='block w-full text-left p-2 border-b hover:bg-blue-50';b.textContent=texto(r);b.addEventListener('click',()=>elegir(r));caja.appendChild(b);});
+    caja.classList.toggle('hidden',resultados.length===0);
+  }
+  proveedorInput.addEventListener('input',()=>{
+    document.getElementById('proveedor-id').value='';clearTimeout(timer);
+    timer=setTimeout(async()=>{try{mostrarResultados(proveedorList,await buscar('proveedor',proveedorInput.value),p=>`${p.Codigo} · ${p.Nombre} · ${p.CUIT || ''}`,elegirProveedor);}catch(e){document.getElementById('mensaje').textContent=e.message;}},250);
+  });
+  async function buscarArticulo() {
+    try {
+      const q=articuloInput.value.trim();if(q.length<2)return;
+      const resultados=await buscar('articulo',q);
+      const exactos=resultados.filter(a=>[a.IDArt,a.CodigoArticulo,a.id_manual,a.NroCodBarra,a.NroCodBarraF,a.nro_cod_barra_display,a.nro_cod_barra_bulto].some(v=>String(v||'').toLowerCase()===q.toLowerCase()));
+      if(exactos.length===1){agregarArticulo(exactos[0]);return;}
+      mostrarResultados(articuloList,resultados,a=>`#${a.IDArt} · ${a.id_manual || ''} · ${a.NombreArticulo}`,agregarArticulo);
+    } catch(e){document.getElementById('mensaje').textContent=e.message;}
+  }
+  articuloInput.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(buscarArticulo,280);});
+  articuloInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();buscarArticulo();}});
+  document.getElementById('compra').addEventListener('submit',e=>{
+    if(!document.getElementById('proveedor-id').value){e.preventDefault();document.getElementById('mensaje').textContent='Seleccioná un proveedor de la lista.';return;}
+    const activas=lineas.filter(Boolean);if(!activas.length){e.preventDefault();document.getElementById('mensaje').textContent='Agregá artículos.';return;}
+    document.getElementById('lineas-json').value=JSON.stringify(activas);
+  });
+  let stream=null, scanning=false;const video=document.getElementById('video-camara');const visor=document.getElementById('visor-camara');
+  function cerrarCamara(){scanning=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;visor.classList.add('hidden');}
+  document.getElementById('cerrar-camara').addEventListener('click',cerrarCamara);
+  document.getElementById('abrir-camara').addEventListener('click',async()=>{
+    if(!('BarcodeDetector' in window)){document.getElementById('mensaje').textContent='La cámara no admite escaneo automático; usá un lector o escribí el código.';return;}
+    try{const detector=new BarcodeDetector({formats:['ean_13','ean_8','code_128','code_39','upc_a','upc_e']});stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});video.srcObject=stream;visor.classList.remove('hidden');scanning=true;
+      async function frame(){if(!scanning)return;const result=await detector.detect(video);if(result.length){articuloInput.value=result[0].rawValue;cerrarCamara();buscarArticulo();return;}requestAnimationFrame(frame);}requestAnimationFrame(frame);
+    }catch(e){cerrarCamara();document.getElementById('mensaje').textContent='No se pudo abrir la cámara.';}
+  });
+</script>
+{% endblock %}

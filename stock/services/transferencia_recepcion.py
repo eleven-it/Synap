@@ -319,12 +319,22 @@ def obtener_transferencia(base_empresa: str, id_pendiente: int,
     row["renglones"] = json.loads(row["renglones_json"])
     row["recepcion"] = json.loads(row["recepcion_json"] or "[]")
     if row["estado"] == "Pendiente":
+        ids_articulo = sorted({int(linea["IDArt"]) for linea in row["renglones"]})
+        codigos = {}
+        if ids_articulo:
+            with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+                cursor.execute("""SELECT IDArt,id_manual,NroCodBarra,NroCodBarraF,
+                                         nro_cod_barra_display,nro_cod_barra_bulto
+                                  FROM articulo WHERE IDArt IN (""" +
+                               ",".join(["%s"] * len(ids_articulo)) + ")", ids_articulo)
+                codigos = {int(art["IDArt"]): dict(art) for art in cursor.fetchall()}
         saldos = _saldos_actuales_transferencia(
             base_empresa, row["renglones"],
             int(row["deposito_origen"]), int(row["deposito_destino"]),
         )
         for linea in row["renglones"]:
             id_articulo = int(linea["IDArt"])
+            linea["codigos_escaneo"] = codigos.get(id_articulo, {})
             linea["stock_origen_actual"] = saldos.get((id_articulo, int(row["deposito_origen"])), Decimal(0))
             linea["stock_destino_actual"] = saldos.get((id_articulo, int(row["deposito_destino"])), Decimal(0))
     return row
