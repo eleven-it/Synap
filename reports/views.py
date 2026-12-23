@@ -20,9 +20,11 @@ from .permissions import (
     INVENTARIO_DEPOSITO_SLUG,
     FABRICADOS_SUPERART_SLUG,
     COMPRAS_MARCA_SUPERART_SLUG,
+    CONTROL_STOCK_MENSUAL_SLUG,
     SALIDAS_MARCA_SUPERART_SLUG,
     PEDIDOS_PENDIENTES_PRODUCCION_SLUG,
     user_can_access_compras_marca_superart,
+    user_can_access_control_stock_mensual,
     user_can_access_salidas_marca_superart,
     user_can_access_fabricados_superart,
     user_can_access_inventario_deposito,
@@ -43,6 +45,7 @@ BUILDER_HYBRID_SLUGS = frozenset(
         "pedidos-pendientes-produccion",
         "fabricados-superart",
         "compras-marca-superart",
+        "control-stock-mensual",
         "salidas-marca-superart",
         "stock-existencias",
     }
@@ -239,8 +242,10 @@ class DashboardDetailView(ReportsLoginRequiredMixin, TemplateView):
             report = ReportDefinition.objects.filter(filters).first()
         if not report and slug == COMPRAS_MARCA_SUPERART_SLUG:
             from reports.services.compras_marca_superart_seed import ensure_compras_marca_superart_report
+            from reports.services.control_stock_mensual_seed import ensure_control_stock_mensual_report
 
             ensure_compras_marca_superart_report()
+            ensure_control_stock_mensual_report()
             report = ReportDefinition.objects.filter(filters).first()
         if not report and slug == SALIDAS_MARCA_SUPERART_SLUG:
             from reports.services.salidas_marca_superart_seed import ensure_salidas_marca_superart_report
@@ -264,6 +269,9 @@ class DashboardDetailView(ReportsLoginRequiredMixin, TemplateView):
         elif report.slug == COMPRAS_MARCA_SUPERART_SLUG:
             if not user_can_access_compras_marca_superart(self.request.user):
                 raise Http404("Not authorized for compras por marca y SuperArtículo")
+        elif report.slug == CONTROL_STOCK_MENSUAL_SLUG:
+            if not user_can_access_control_stock_mensual(self.request.user):
+                raise Http404("Not authorized for Control de Stock mensual")
         elif report.slug == SALIDAS_MARCA_SUPERART_SLUG:
             if not user_can_access_salidas_marca_superart(self.request.user):
                 raise Http404("Not authorized for salidas por marca y SuperArtículo")
@@ -519,6 +527,14 @@ class DashboardDetailView(ReportsLoginRequiredMixin, TemplateView):
             context["filters_api_url"] = reverse("reports-api:reports-filters")
             context["fecha_corte_iso"] = date.today().isoformat()
             context["fecha_corte_display"] = date.today().strftime("%d/%m/%Y")
+        if report.slug == CONTROL_STOCK_MENSUAL_SLUG:
+            from datetime import date as _date
+            from mpr.services_fabricados_superart import opciones_meses_selector
+
+            _hoy = _date.today()
+            context["csm_opciones_meses"] = opciones_meses_selector(cantidad=36, hoy=_hoy)
+            context["csm_default_mes_desde"] = f"{_hoy.year:04d}-01"
+            context["csm_default_mes_hasta"] = f"{_hoy.year:04d}-{_hoy.month:02d}"
         return context
 
 

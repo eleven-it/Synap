@@ -4,6 +4,7 @@ INVENTARIO_DEPOSITO_SLUG = "inventario-deposito-articulo"
 PEDIDOS_PENDIENTES_PRODUCCION_SLUG = "pedidos-pendientes-produccion"
 FABRICADOS_SUPERART_SLUG = "fabricados-superart"
 COMPRAS_MARCA_SUPERART_SLUG = "compras-marca-superart"
+CONTROL_STOCK_MENSUAL_SLUG = "control-stock-mensual"
 SALIDAS_MARCA_SUPERART_SLUG = "salidas-marca-superart"
 # Slugs MPR en catálogo Reportes con acceso OR mpr.reportes / mpr.ver.
 MPR_CATALOG_OR_PERMISSION_SLUGS = frozenset(
@@ -167,3 +168,31 @@ class InventarioDepositoCatalogPermission(BasePermission):
         if slug in MPR_CATALOG_OR_PERMISSION_SLUGS:
             return user_has_mpr_reportes(getattr(request, "user", None))
         return False
+
+
+def user_can_access_control_stock_mensual(user) -> bool:
+    """
+    Acceso al informe Control de Stock mensual:
+    reports.view_operational o permisos operativos de MPR / Compras / Ventas.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False) or getattr(user, "is_staff", False):
+        return True
+    if (
+        user_can_access_fabricados_superart(user)
+        or user_can_access_compras_marca_superart(user)
+    ):
+        return True
+    if hasattr(user, "has_perm"):
+        for code in (
+            "reports.view_operational",
+            "reports.view_sales",
+            "reports.view_financial",
+        ):
+            try:
+                if user.has_perm(code):
+                    return True
+            except Exception:
+                pass
+    return False

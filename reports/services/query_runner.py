@@ -216,6 +216,7 @@ class QueryRunnerService:
             'pedidos-pendientes-produccion',
             'fabricados-superart',
             'compras-marca-superart',
+            'control-stock-mensual',
             'salidas-marca-superart',
             'ventas-objetivos-vs-bo',
             'ventas-por-vendedor',
@@ -346,6 +347,10 @@ class QueryRunnerService:
             from .compras_marca_superart_runner import run_compras_marca_superart
 
             result = run_compras_marca_superart(report, payload, self.user)
+        elif report.slug == "control-stock-mensual":
+            from .control_stock_mensual_runner import run_control_stock_mensual
+
+            result = run_control_stock_mensual(report, payload, self.user)
         elif report.slug == "salidas-marca-superart":
             from .salidas_marca_superart_runner import run_salidas_marca_superart
 
