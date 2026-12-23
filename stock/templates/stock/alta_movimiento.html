@@ -65,6 +65,7 @@
         <span x-show="cabeceraMinimaCompleta" x-cloak class="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-200" x-text="renglones.length + (renglones.length === 1 ? ' renglón' : ' renglones')"></span>
       </div>
       <div class="ml-auto flex flex-wrap items-center gap-2">
+        <a href="{% url 'stock:transferencias_pendientes' %}" class="text-xs font-semibold text-sky-200 underline">Transferencias por recibir</a>
         {% include "includes/btn_manual_ayuda.html" with url_name="stock:manual_usuario" seccion="alta-movimiento" class_extra="!text-slate-300 dark:!text-slate-300 hover:!text-purple-300 dark:hover:!text-purple-300" only %}
       </div>
     </header>
@@ -74,6 +75,7 @@
   <div x-show="mensajeError" x-cloak class="mb-3 flex-shrink-0 overflow-hidden break-words rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300" x-text="mensajeError"></div>
   <div x-show="mensajeOk" x-cloak class="mb-3 flex-shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-200">
     <p x-text="mensajeOk"></p>
+    <a x-show="idTransferenciaPendiente" :href="'/stock/transferencias/' + idTransferenciaPendiente + '/'" class="mt-2 inline-block font-semibold underline">Ver transferencia pendiente</a>
     <template x-if="nroComprobante">
       <p class="mt-2 break-words">
         {% if request.is_mobile %}
@@ -149,6 +151,14 @@
             <option :value="d.CodDeposito" x-text="d.NombreDeposito || d.CodDeposito"></option>
           </template>
         </select>
+      </div>
+
+      <div class="ims-field-row lg:col-span-2" x-show="parseInt(cabecera.motivo_movimiento, 10) === 6" x-cloak>
+        <span class="ims-label-inline">Impacto</span>
+        <div class="flex flex-wrap gap-4 text-xs text-slate-800 dark:text-slate-100">
+          <label class="inline-flex items-center gap-2"><input type="radio" x-model="modoTransferencia" value="pendiente"> Enviar a recepción (sin cambiar stock)</label>
+          {% if puede_transferencia_directa %}<label class="inline-flex items-center gap-2"><input type="radio" x-model="modoTransferencia" value="directa"> Impactar ahora (permiso especial)</label>{% endif %}
+        </div>
       </div>
 
       <div class="ims-field-row" x-show="mostrarVendedor" x-cloak>
@@ -264,21 +274,13 @@
       </div>
     </div>
     <div class="min-w-0 flex-1 overflow-hidden p-3">
-      <div x-show="mostrarSaldoDeseado" x-cloak class="mb-4 p-3 rounded-lg bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600">
-        <label for="saldo_deseado" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Saldo deseado</label>
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="number" id="saldo_deseado" x-model="saldoDeseado" min="0" step="0.001" placeholder="Saldo que desea dejar en depósito"
-            @blur="ejecutarCalculoSaldoDirecto()" @keydown.enter.prevent="ejecutarCalculoSaldoDirecto()"
-            class="w-32 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-gray-100">
-          <span class="text-xs text-gray-500 dark:text-gray-400">Al salir del campo o Enter se calcula Entrada/Salida y cantidad según la diferencia con el saldo actual.</span>
-        </div>
-      </div>
+      <p x-show="parseInt(cabecera.motivo_movimiento, 10) === 2" x-cloak class="mb-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-900">Ajuste: ingresá el saldo final contado para cada artículo. Al confirmar se registra solo la diferencia respecto del stock actual.</p>
       <!-- Mobile: búsqueda + cards -->
       <div class="md:hidden space-y-3 min-w-0">
         <!-- Búsqueda mobile -->
         <div class="flex gap-2 items-center min-w-0">
           <input type="text" x-ref="inputBusquedaArtMobile" x-model="filaBusqueda.texto"
-            @input="mensajeCodigoInexistente = false; idxDropdown = -1; buscarArticulosDebounce()"
+            @input="mensajeCodigoInexistente = false; filaBusqueda.articuloSeleccionado = null; idxDropdown = -1; dropdownSugerencias = []; buscarArticulosDebounce()"
             @keydown.enter.prevent="onEnterBusquedaConDropdown()"
             @keydown.arrow-down.prevent="moverSelDropdown(1)"
             @keydown.arrow-up.prevent="moverSelDropdown(-1)"
@@ -287,7 +289,7 @@
             placeholder="Buscar artículo o escanear código"
             class="flex-1 min-w-0 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100"
             role="combobox" :aria-expanded="dropdownSugerencias.length > 0" aria-autocomplete="list" aria-controls="lista-resultados-busqueda">
-          <input type="number" x-model.number="filaBusqueda.cantidad" min="1" step="1" placeholder="Cant."
+          <input type="number" x-model.number="filaBusqueda.cantidad" :min="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 0 : 0.000001" step="any" :placeholder="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Saldo final' : 'Cant.'"
             class="w-16 text-center rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-2 py-2.5 text-sm">
           <button type="button" x-show="tieneCamera" @click="abrirScanner()" class="flex-shrink-0 p-2.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white" title="Escanear código de barras">
             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 17v-2a2 2 0 00-2-2H7a2 2 0 00-2 2v2"/></svg>
@@ -313,15 +315,15 @@
             <div class="flex items-start justify-between gap-2 mb-2">
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium text-gray-900 dark:text-white truncate" x-text="r.Descripcion || '—'"></p>
-                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5" x-text="r.id_manual || r.CodigoArticulo || ''"></p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5" x-text="'Sistema: ' + (r.CodigoArticulo || '—') + ' · ID: ' + r.IDArt + ' · Manual: ' + (r.id_manual || '—')"></p>
               </div>
               <button type="button" @click="quitarRenglon(r.Orden)" class="p-1.5 rounded text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 flex-shrink-0"><span class="material-icons text-lg">delete</span></button>
             </div>
             <div class="flex items-center gap-3 flex-wrap">
-              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium" :class="r.ES === 'E' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'" x-text="r.ES === 'E' ? 'Entrada' : 'Salida'"></span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium" :class="r.ES === 'E' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'" x-text="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Según diferencia' : (r.ES === 'E' ? 'Entrada' : 'Salida')"></span>
               <div class="flex items-center gap-1">
-                <span class="text-xs text-gray-500">Cant:</span>
-                <input type="number" x-model.number="r.Cantidad" @change="actualizarMovimientoCantidad(r)" min="1" step="1"
+                <span class="text-xs text-gray-500" x-text="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Saldo final:' : 'Cant:'"></span>
+                <input type="number" x-model.number="r.Cantidad" @change="actualizarMovimientoCantidad(r)" :min="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 0 : 0.000001" step="any"
                   class="w-16 text-center rounded border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-600 px-1 py-0.5 text-sm">
               </div>
               <template x-if="r.lote_articulo === 'Si'">
@@ -348,13 +350,13 @@
           <div class="min-w-0 flex-1 basis-[min(100%,22rem)]">
             <label for="busq-art" class="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Buscar artículo</label>
             <input type="text" id="busq-art" x-ref="inputBusquedaArt" x-model="filaBusqueda.texto"
-              @input="mensajeCodigoInexistente = false; idxDropdown = -1; buscarArticulosDebounce()"
+              @input="mensajeCodigoInexistente = false; filaBusqueda.articuloSeleccionado = null; idxDropdown = -1; dropdownSugerencias = []; buscarArticulosDebounce()"
               @keydown.enter.prevent="onEnterBusquedaConDropdown()"
               @keydown.arrow-down.prevent="moverSelDropdown(1)"
               @keydown.arrow-up.prevent="moverSelDropdown(-1)"
               @keydown.escape.prevent="cerrarDropdownBusqueda()"
               @focus="filaBusqueda.mostrarSugerencias = true; actualizarPosicionDropdown()"
-              :placeholder="(parseInt(cabecera.motivo_movimiento, 10) === 9 || parseInt(cabecera.motivo_movimiento, 10) === 10) ? 'Buscar por nombre o código, o * para ver todos los ensamblados (Enter)' : 'Buscar por nombre o escanear código de barras (Enter)'"
+              :placeholder="(parseInt(cabecera.motivo_movimiento, 10) === 9 || parseInt(cabecera.motivo_movimiento, 10) === 10) ? 'Buscar por nombre o código, o * para ver todos los ensamblados (Enter)' : 'Nombre, código de sistema, manual o EAN (Enter para escanear)'"
               class="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 focus:border-purple-500 focus:outline-none focus:ring-2 focus:ring-purple-500/40 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
               role="combobox" :aria-expanded="dropdownSugerencias.length > 0" aria-autocomplete="list" aria-controls="lista-resultados-busqueda">
           </div>
@@ -367,8 +369,8 @@
             </select>
           </div>
           <div class="w-24">
-            <label for="busq-cant" class="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Cantidad</label>
-            <input type="number" id="busq-cant" x-model.number="filaBusqueda.cantidad" min="0.000001" step="any"
+            <label for="busq-cant" class="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400" x-text="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Saldo final' : 'Cantidad'"></label>
+            <input type="number" id="busq-cant" x-model.number="filaBusqueda.cantidad" :min="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 0 : 0.000001" step="any"
               @keydown.enter.prevent="confirmarFilaBusqueda()"
               class="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-right text-sm text-slate-900 focus:border-purple-500 focus:outline-none focus:ring-2 focus:ring-purple-500/40 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
           </div>
@@ -414,9 +416,11 @@
               @click="seleccionarArticuloFilaBusqueda(a)"
               @mouseenter="idxDropdown = i"
               :class="idxDropdown === i ? 'bg-purple-50 text-purple-900 dark:bg-purple-900/40 dark:text-purple-100' : 'text-slate-900 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-700/50'"
-              class="w-full truncate px-3 py-2 text-left text-sm font-medium focus:outline-none"
-              x-text="a.Descripcion || '—'"
-              :title="a.Descripcion || ''"></button>
+              class="w-full px-3 py-2 text-left text-sm font-medium focus:outline-none"
+              :title="a.Descripcion || ''">
+              <span class="block truncate" x-text="a.Descripcion || '—'"></span>
+              <span class="block truncate text-[11px] font-normal text-slate-500 dark:text-slate-300" x-text="'Sistema: ' + (a.CodigoArticulo || '—') + ' · ID: ' + (a.IDArt || '—') + ' · Manual: ' + (a.id_manual || '—')"></span>
+            </button>
           </div>
         </template>
       </div>
@@ -426,10 +430,12 @@
         <table class="w-full table-fixed border-collapse text-left text-sm text-gray-700 dark:text-gray-300">
           <thead>
             <tr class="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-400">
-              <th class="w-40 whitespace-nowrap px-2 py-2 font-semibold">Cod. manual</th>
+              <th class="w-32 whitespace-nowrap px-2 py-2 font-semibold">Cód. sistema</th>
+              <th class="w-28 whitespace-nowrap px-2 py-2 font-semibold">ID sistema</th>
+              <th class="w-32 whitespace-nowrap px-2 py-2 font-semibold">Cód. manual</th>
               <th class="whitespace-nowrap px-2 py-2 font-semibold">Descripción</th>
               <th class="w-[7.5rem] whitespace-nowrap px-2 py-2 font-semibold">Movimiento</th>
-              <th class="w-24 whitespace-nowrap px-2 py-2 text-right font-semibold">Cantidad</th>
+              <th class="w-24 whitespace-nowrap px-2 py-2 text-right font-semibold" x-text="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Saldo final' : 'Cantidad'"></th>
               <th class="w-40 whitespace-nowrap px-2 py-2 font-semibold">Equivalencia</th>
               <th x-show="mostrarEmbalaje" class="w-24 whitespace-nowrap px-2 py-2 font-semibold">Presentación</th>
               <th x-show="mostrarUnidadPeso" class="w-20 whitespace-nowrap px-2 py-2 text-right font-semibold">Peso</th>
@@ -442,6 +448,8 @@
           <tbody>
             <template x-for="r in renglones" :key="r.Orden">
               <tr class="renglon-fila border-b border-slate-100 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700/30">
+                <td class="whitespace-nowrap px-2 py-1.5 font-medium tabular-nums" x-text="r.CodigoArticulo || '—'"></td>
+                <td class="whitespace-nowrap px-2 py-1.5 font-medium tabular-nums" x-text="r.IDArt || '—'"></td>
                 <td class="whitespace-nowrap px-2 py-1.5 font-medium tabular-nums" x-text="r.id_manual || '—'" :title="r.id_manual || ''"></td>
                 <td class="truncate px-2 py-1.5" x-text="r.Descripcion || '—'" :title="r.Descripcion || ''"></td>
                 <td class="px-2 py-1.5">
@@ -453,11 +461,11 @@
                     </select>
                   </template>
                   <template x-if="!puedeCambiarES">
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium" :class="r.ES === 'E' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'" x-text="r.ES === 'E' ? 'Entrada' : 'Salida'"></span>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium" :class="r.ES === 'E' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'" x-text="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Según diferencia' : (r.ES === 'E' ? 'Entrada' : 'Salida')"></span>
                   </template>
                 </td>
                 <td class="px-2 py-1.5 text-right">
-                <input type="number" x-model.number="r.Cantidad" @change="actualizarMovimientoCantidad(r)" min="0.000001" step="any"
+                <input type="number" x-model.number="r.Cantidad" @change="actualizarMovimientoCantidad(r)" :min="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 0 : 0.000001" step="any"
                     class="w-20 text-right rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-2 py-1 text-sm">
                 </td>
                 <td class="px-2 py-1.5 text-xs font-medium" x-text="equivalenciaMovimiento(r.Cantidad, r.tipo_unidad, r.IDArt)"></td>
@@ -508,7 +516,7 @@
             </template>
             <!-- Estado vacío -->
             <tr x-show="renglones.length === 0" x-cloak>
-              <td :colspan="9 + (mostrarEmbalaje ? 1 : 0) + (mostrarUnidadPeso ? 1 : 0)" class="px-2 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <td :colspan="11 + (mostrarEmbalaje ? 1 : 0) + (mostrarUnidadPeso ? 1 : 0)" class="px-2 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 No hay artículos agregados. Buscá un artículo en la barra de arriba para comenzar.
               </td>
             </tr>
@@ -528,7 +536,7 @@
       <button type="button" @click="abrirResumen()" :disabled="renglones.length === 0 || confirmando"
         class="inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900 sm:w-auto">
         <span class="material-icons text-base">save</span>
-        <span>Confirmar movimiento</span>
+        <span x-text="parseInt(cabecera.motivo_movimiento, 10) === 6 && modoTransferencia === 'pendiente' ? 'Enviar a recepción' : 'Confirmar movimiento'"></span>
       </button>
     </div>
   </div>
@@ -541,6 +549,7 @@
       <p class="text-sm text-gray-600 dark:text-gray-400 mb-2"><strong>Depósito origen:</strong> <span x-text="nombreDepOrigen"></span></p>
       <p class="text-sm text-gray-600 dark:text-gray-400 mb-2" x-show="cabecera.deposito_destino"><strong>Depósito destino:</strong> <span x-text="nombreDepDestino"></span></p>
       <p class="text-sm text-gray-600 dark:text-gray-400 mb-4"><strong>Cantidad de ítems:</strong> <span x-text="renglones.length"></span></p>
+      <p x-show="parseInt(cabecera.motivo_movimiento, 10) === 6 && modoTransferencia === 'pendiente'" class="mb-4 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">El stock y los pendientes del pedido interno se actualizarán cuando el depósito destino confirme la recepción.</p>
       <div class="flex gap-3">
         <button type="button" @click="confirmarMovimiento()" :disabled="confirmando" class="inline-flex items-center gap-2 flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-medium rounded-lg">
           <span class="material-icons">save</span>
@@ -828,12 +837,15 @@ document.addEventListener('alpine:init', function() {
   Alpine.data('ingresoMovStock', function() {
     return {
       depositos: [],
+      depositosDestinoLista: [],
       refMovstock: [],
       motivos: [],
       viajantes: [],
       clientes: [],
       activ_proyecto: 'No',
       renglones: [],
+      modoTransferencia: 'pendiente',
+      idTransferenciaPendiente: null,
       cabecera: {
         fecha: new Date().toISOString().slice(0, 10),
         motivo_movimiento: '',
@@ -949,7 +961,7 @@ document.addEventListener('alpine:init', function() {
         return [3, 5, 6, 7, 12].includes(m);
       },
       get puedeCambiarES() {
-        return parseInt(this.cabecera.motivo_movimiento, 10) === 2;
+        return false;
       },
       get mostrarSaldoDeseado() {
         return this.calculo_stock_saldo === 'Si' && this.cabecera.deposito_origen && this.filaBusqueda && this.filaBusqueda.articuloSeleccionado && parseInt(this.cabecera.motivo_movimiento, 10) === 2;
@@ -980,7 +992,10 @@ document.addEventListener('alpine:init', function() {
       setDefaultESDesdeMotivo() {
         const def = this.getDefaultES();
         this.nuevoRenglon.ES = def;
-        if (this.filaBusqueda) this.filaBusqueda.ES = def;
+        if (this.filaBusqueda) {
+          this.filaBusqueda.ES = def;
+          this.filaBusqueda.cantidad = parseInt(this.cabecera.motivo_movimiento, 10) === 2 ? '' : 1;
+        }
         if (this.cabecera.deposito_origen && this.nuevoRenglon.IDArt && this.nuevoRenglon.ES === 'S') this.actualizarSaldo();
       },
       get nombreMotivo() {
@@ -992,13 +1007,13 @@ document.addEventListener('alpine:init', function() {
         return d ? (d.NombreDeposito || d.CodDeposito) : '';
       },
       get nombreDepDestino() {
-        const d = this.depositos.find(x => String(x.CodDeposito) === String(this.cabecera.deposito_destino));
+        const d = this.depositosDestinoLista.find(x => String(x.CodDeposito) === String(this.cabecera.deposito_destino));
         return d ? (d.NombreDeposito || d.CodDeposito) : '';
       },
       get depositosDestino() {
         const origen = this.cabecera.deposito_origen;
-        if (!origen) return this.depositos;
-        return this.depositos.filter(d => String(d.CodDeposito) !== String(origen));
+        if (!origen) return this.depositosDestinoLista;
+        return this.depositosDestinoLista.filter(d => String(d.CodDeposito) !== String(origen));
       },
       get tituloModalPedidos() {
         const m = parseInt(this.cabecera.motivo_movimiento, 10);
@@ -1143,6 +1158,7 @@ document.addEventListener('alpine:init', function() {
         if (!r.ok) { this.mensajeError = 'No se pudieron cargar los datos.'; return; }
         const d = await r.json();
         this.depositos = d.depositos || [];
+        this.depositosDestinoLista = d.depositos_destino || d.depositos || [];
         this.refMovstock = d.ref_movstock || [];
         this.motivos = d.motivos || [];
         this.viajantes = d.viajantes || [];
@@ -1215,6 +1231,7 @@ document.addEventListener('alpine:init', function() {
             return;
           }
           const d = await r.json();
+          if (q !== (this.filaBusqueda?.texto || '').trim()) return;
           let items = Array.isArray(d.articulos) ? d.articulos : [];
           if (items.length === 0) {
             if (d.solo_ensamblados) {
@@ -1275,7 +1292,16 @@ document.addEventListener('alpine:init', function() {
           el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         }
       },
-      onEnterBusquedaConDropdown() {
+      async onEnterBusquedaConDropdown() {
+        const texto = (this.filaBusqueda?.texto || '').trim();
+        if (this.filaBusqueda?.articuloSeleccionado) {
+          await this.confirmarFilaBusqueda();
+          return;
+        }
+        if (texto && !this.filaBusqueda.articuloSeleccionado && texto !== '*') {
+          const exacto = await this.buscarCodigoExacto(texto);
+          if (exacto) return;
+        }
         const selectable = this._indicesDropdownSeleccionables();
         if (selectable.length) {
           if (this.idxDropdown >= 0 && selectable.indexOf(this.idxDropdown) >= 0) {
@@ -1287,7 +1313,7 @@ document.addEventListener('alpine:init', function() {
             return;
           }
         }
-        this.onEnterFilaBusqueda();
+        if (!selectable.length) await this.onEnterFilaBusqueda();
       },
       cerrarDropdownBusqueda() {
         this.dropdownSugerencias = [];
@@ -1366,6 +1392,7 @@ document.addEventListener('alpine:init', function() {
       seleccionarArticuloFilaBusqueda(a, agregarEnMovil = true) {
         if (!this.filaBusqueda) return;
         this.filaBusqueda.articuloSeleccionado = a;
+        if (parseInt(this.cabecera.motivo_movimiento, 10) === 2) this.filaBusqueda.cantidad = '';
         if (a.presentacion) this.presentacionesArticulos[Number(a.IDArt)] = a.presentacion;
         else this.cargarPresentacionArticulo(a.IDArt);
         this.filaBusqueda.texto = (a.id_manual || a.CodigoArticulo || '') + ' - ' + (a.Descripcion || '');
@@ -1376,9 +1403,28 @@ document.addEventListener('alpine:init', function() {
         this.dropdownSugerencias = [];
         this.mostrarDropdownArticulos = false;
         this.idxDropdown = -1;
-        if (agregarEnMovil && typeof window !== 'undefined' && window.innerWidth < 768 && this.cabeceraMinimaCompleta) {
+        if (agregarEnMovil && parseInt(this.cabecera.motivo_movimiento, 10) !== 2 && typeof window !== 'undefined' && window.innerWidth < 768 && this.cabeceraMinimaCompleta) {
           const self = this;
           this.$nextTick(async function() { await self.confirmarFilaBusqueda(); });
+        }
+      },
+      async buscarCodigoExacto(texto) {
+        const params = new URLSearchParams({ codigo: texto });
+        if (this.cabecera.deposito_origen) params.set('id_deposito', String(this.cabecera.deposito_origen));
+        const urlBase = '{% url "stock:api_ingreso_articulos_por_codigo" %}';
+        const url = urlBase + (urlBase.indexOf('?') >= 0 ? '&' : '?') + params.toString();
+        try {
+          const r = await fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json', 'X-CSRFToken': csrfToken } });
+          const d = await r.json().catch(() => ({}));
+          const articulos = Array.isArray(d.articulos) ? d.articulos : [];
+          if (!r.ok || articulos.length !== 1) return false;
+          this.seleccionarArticuloFilaBusqueda(articulos[0], false);
+          this.mensajeCodigoInexistente = false;
+          if (this.cabeceraMinimaCompleta && parseInt(this.cabecera.motivo_movimiento, 10) !== 2) await this.confirmarFilaBusqueda();
+          else this.mensajeError = 'Complete los datos mínimos del movimiento antes de agregar artículos.';
+          return true;
+        } catch (_) {
+          return false;
         }
       },
       async onEnterFilaBusqueda() {
@@ -1394,39 +1440,17 @@ document.addEventListener('alpine:init', function() {
           this.$nextTick(() => this.actualizarPosicionDropdown());
           return;
         }
-        const urlBase = '{% url "stock:api_ingreso_articulos_por_codigo" %}';
-        const params = new URLSearchParams({ codigo: texto });
-        if (this.cabecera.deposito_origen) params.set('id_deposito', String(this.cabecera.deposito_origen));
-        const url = urlBase + (urlBase.indexOf('?') >= 0 ? '&' : '?') + params.toString();
-        try {
-          const r = await fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json', 'X-CSRFToken': csrfToken } });
-          const d = await r.json().catch(() => ({}));
-          const articulos = Array.isArray(d.articulos) ? d.articulos : [];
-          if (articulos.length === 1) {
-            this.seleccionarArticuloFilaBusqueda(articulos[0], false);
-            this.dropdownSugerencias = [];
-            this.mostrarDropdownArticulos = false;
-            this.mensajeCodigoInexistente = false;
-            const self = this;
-            this.$nextTick(async function() {
-              if (self.cabeceraMinimaCompleta) await self.confirmarFilaBusqueda();
-              else self.mensajeError = 'Complete los datos mínimos del movimiento (fecha, motivo, depósito origen' + (self.mostrarDepDestino ? ', depósito destino' : '') + ') para agregar artículos.';
-            });
-          } else {
+        if (!await this.buscarCodigoExacto(texto)) {
+          if (texto.length >= 2) {
+            await this.buscarArticulos();
+            if (this._indicesDropdownSeleccionables().length) return;
+          }
             this.mensajeCodigoInexistente = true;
             this.dropdownSugerencias = [];
             this.mostrarDropdownArticulos = false;
             if (this.filaBusqueda) this.filaBusqueda.mostrarSugerencias = false;
             const self = this;
             setTimeout(function() { self.mensajeCodigoInexistente = false; }, 3000);
-          }
-        } catch (err) {
-          this.mensajeCodigoInexistente = true;
-          this.dropdownSugerencias = [];
-          this.mostrarDropdownArticulos = false;
-          if (this.filaBusqueda) this.filaBusqueda.mostrarSugerencias = false;
-          const self = this;
-          setTimeout(function() { self.mensajeCodigoInexistente = false; }, 3000);
         }
       },
       abrirScanner() {
@@ -1484,7 +1508,7 @@ document.addEventListener('alpine:init', function() {
             this.mensajeCodigoInexistente = false;
             const self = this;
             this.$nextTick(async function() {
-              if (self.cabeceraMinimaCompleta) await self.confirmarFilaBusqueda();
+              if (self.cabeceraMinimaCompleta && parseInt(self.cabecera.motivo_movimiento, 10) !== 2) await self.confirmarFilaBusqueda();
             });
           } else {
             this.scannerError = 'Código no encontrado';
@@ -1621,8 +1645,12 @@ document.addEventListener('alpine:init', function() {
         }
         if (!this.filaBusqueda || !this.filaBusqueda.articuloSeleccionado) return;
         const a = this.filaBusqueda.articuloSeleccionado;
+        if (parseInt(this.cabecera.motivo_movimiento, 10) === 2 && (a.lote_articulo === 'Si' || a.serie_articulo === 'Si')) {
+          this.mensajeError = 'Los artículos con lote o serie se ajustan desde Inventario físico para conservar su trazabilidad.';
+          return;
+        }
         const cantidad = parseFloat(this.filaBusqueda.cantidad);
-        if (!Number.isFinite(cantidad) || cantidad <= 0) { this.mensajeError = 'La cantidad debe ser mayor a cero.'; return; }
+        if (!Number.isFinite(cantidad) || (parseInt(this.cabecera.motivo_movimiento, 10) === 2 ? cantidad < 0 : cantidad <= 0)) { this.mensajeError = 'Ingresá una cantidad válida.'; return; }
         this.filaBusqueda.cantidad = cantidad;
         this.agregando = true;
         this.mensajeError = '';
@@ -1656,7 +1684,7 @@ document.addEventListener('alpine:init', function() {
         this.renglones = this.normalizarRenglones(d.renglones || []);
         this.filaBusqueda.texto = '';
         this.filaBusqueda.articuloSeleccionado = null;
-        this.filaBusqueda.cantidad = 1;
+        this.filaBusqueda.cantidad = parseInt(this.cabecera.motivo_movimiento, 10) === 2 ? '' : 1;
         this.filaBusqueda.unidad_art_peso = null;
         this.filaBusqueda.sugerencias = [];
         this.dropdownSugerencias = [];
@@ -1667,7 +1695,7 @@ document.addEventListener('alpine:init', function() {
         if (!r || !this.cabecera.deposito_origen) return;
         const es = this.puedeCambiarES ? (r.ES || 'E') : this.getDefaultES();
         const cantidad = parseFloat(r.Cantidad);
-        if (isNaN(cantidad) || cantidad <= 0) return;
+        if (isNaN(cantidad) || (parseInt(this.cabecera.motivo_movimiento, 10) === 2 ? cantidad < 0 : cantidad <= 0)) return;
         r.Cantidad = cantidad;
         const ent = es === 'E' ? cantidad : 0;
         const sal = es === 'S' ? cantidad : 0;
@@ -1951,7 +1979,7 @@ document.addEventListener('alpine:init', function() {
             return;
           }
         }
-        for (let i = 0; i < this.renglones.length; i++) {
+        for (let i = 0; motivo !== 2 && i < this.renglones.length; i++) {
           const r = this.renglones[i];
           if ((r.ES === 'S' || r.salida > 0) && r.id_lote && r.stock_lote != null) {
             const cant = parseFloat(r.Cantidad);
@@ -1966,7 +1994,7 @@ document.addEventListener('alpine:init', function() {
         const r = await fetch('{% url "stock:api_ingreso_confirmar" %}', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-          body: JSON.stringify({ cabecera: this.cabecera, renglones: this.renglones })
+          body: JSON.stringify({ cabecera: this.cabecera, renglones: this.renglones, modo_transferencia: this.modoTransferencia })
         });
         const d = await r.json().catch(() => ({}));
         this.confirmando = false;
@@ -1982,10 +2010,11 @@ document.addEventListener('alpine:init', function() {
           return;
         }
         this.mensajeOk = d.mensaje || 'Movimiento generado.';
+        this.idTransferenciaPendiente = d.id_transferencia || null;
         this.codigoMovimiento = d.codigo_movimiento;
         this.nroComprobante = d.nro_comprobante;
         this.renglones = [];
-        this.mostrarModalPDF = true;
+        this.mostrarModalPDF = !d.pendiente;
       }
     };
   });

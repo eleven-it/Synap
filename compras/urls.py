@@ -1,10 +1,17 @@
 from django.urls import path
 
-from . import views
+from . import views, control_entrada_movil_views, circuito_compra_movil_views
 
 app_name = "compras"
 
 urlpatterns = [
+    path("circuito/", circuito_compra_movil_views.bandeja, name="circuito_bandeja"),
+    path("circuito/nuevo/", circuito_compra_movil_views.nuevo, name="circuito_nuevo"),
+    path("circuito/buscar/", circuito_compra_movil_views.buscar, name="circuito_buscar"),
+    path("circuito/presupuesto/<int:codigo_presupuesto>/emitir-oc/", circuito_compra_movil_views.convertir, name="circuito_convertir"),
+    path("control-entrada/", control_entrada_movil_views.controles, name="control_entrada_lista"),
+    path("control-entrada/<int:id_control>/", control_entrada_movil_views.control_detalle, name="control_entrada_detalle"),
+    path("control-entrada/<int:id_control>/confirmar/", control_entrada_movil_views.confirmar_control, name="control_entrada_confirmar"),
     path("facturacion/", views.factura_compra, name="factura_compra"),
     path("remito-compra/", views.remito_compra_form, name="remito_compra_form"),
     path("remito-compra/eliminar-renglon/", views.eliminar_renglon, name="eliminar_renglon"),

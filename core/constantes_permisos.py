@@ -94,6 +94,8 @@ PERMISOS_POR_MODULO = {
         ("compras.eliminar", "Eliminar compras"),
         ("compras.anular", "Anular compras"),
         ("compras.ordenes", "Gestionar órdenes de compra"),
+        ("compras.contar_entrada", "Contar recepción de órdenes de compra"),
+        ("compras.confirmar_entrada", "Confirmar remito e impactar recepción"),
         ("compras.reportes", "Ver reportes de compras"),
         ("compras.exportar", "Exportar compras"),
     ],
@@ -151,6 +153,8 @@ PERMISOS_POR_MODULO = {
     "Stock": [
         ("stock.ver", "Ver módulo Stock"),
         ("stock.crear_movimiento", "Crear movimiento de stock"),
+        ("stock.transferencia.recibir", "Validar recepción de transferencias del depósito"),
+        ("stock.transferencia.directa", "Impactar transferencias sin recepción"),
         ("stock.consultas", "Consultas y anulaciones de stock"),
         ("stock.ref_movstock", "ABM referencia de movimiento de stock"),
         ("stock.informes", "Informes de stock"),
@@ -384,7 +388,7 @@ ROLES_PREDEFINIDOS = {
         "descripcion": "Gestión de compras y proveedores",
         "permisos": [
             "proveedores.ver", "proveedores.crear", "proveedores.editar",
-            "compras.ver", "compras.crear", "compras.editar",
+            "compras.ver", "compras.crear", "compras.editar", "compras.ordenes",
             "purchases.ver", "purchases.ver_dashboard", "purchases.ver_supplier", "purchases.crear_supplier", "purchases.editar_supplier",
             "purchases.ver_request", "purchases.crear_request", "purchases.editar_request", "purchases.aprobar_request",
             "purchases.ver_quotation", "purchases.crear_quotation", "purchases.editar_quotation", "purchases.evaluar_quotation",
@@ -409,7 +413,7 @@ ROLES_PREDEFINIDOS = {
             "inventory.realizar_ajuste",
             "inventory.ver_movements",
             "proveedores.ver",
-            "compras.ver", 
+            "compras.ver", "compras.contar_entrada",
             "reports.ver", 
             "usuarios.perfil"
         ]

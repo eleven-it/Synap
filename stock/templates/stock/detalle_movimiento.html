@@ -41,6 +41,10 @@
       <dd class="font-medium text-gray-900 dark:text-gray-100">{{ mov.motivo_movimiento|default:"—" }}</dd>
     </div>
     <div>
+      <dt class="text-gray-500 dark:text-gray-400">Usuario que registró</dt>
+      <dd class="font-medium text-gray-900 dark:text-gray-100">{{ mov.nombre_usuario|default:mov.id_usuario|default:"—" }}</dd>
+    </div>
+    <div>
       <dt class="text-gray-500 dark:text-gray-400">Dep. origen</dt>
       <dd class="font-medium text-gray-900 dark:text-gray-100">{{ nombre_dep_origen|default:"—" }}</dd>
     </div>
