@@ -80,6 +80,7 @@ function detectReportType() {
     "pedidos-pendientes-produccion",
     "fabricados-superart",
     "compras-marca-superart",
+    "control-stock-mensual",
     "salidas-marca-superart",
     "ventas-objetivos-vs-bo",
     "ventas-por-vendedor",
@@ -127,6 +128,10 @@ function isFabricadosSuperartSlug(slug) {
 
 function isComprasMarcaSuperartSlug(slug) {
   return slug === "compras-marca-superart";
+}
+
+function isControlStockMensualSlug(slug) {
+  return slug === "control-stock-mensual";
 }
 
 function isSalidasMarcaSuperartSlug(slug) {
@@ -4323,6 +4328,21 @@ const renderSummary = (meta, totals) => {
     return;
   }
 
+  if (isControlStockMensualSlug(reportSlug)) {
+    const mesDesde = document.getElementById("csm_mes_desde")?.value || "";
+    const mesHasta = document.getElementById("csm_mes_hasta")?.value || "";
+    if (mesDesde) filters.mes_desde = mesDesde;
+    if (mesHasta) filters.mes_hasta = mesHasta;
+    const selMarcas = document.getElementById("csm_marcas_incluidos");
+    if (selMarcas) {
+      const vals = Array.from(selMarcas.options)
+        .filter((o) => o.selected && o.value)
+        .map((o) => parseInt(o.value, 10))
+        .filter((n) => !Number.isNaN(n));
+      if (vals.length) filters.marcas_incluidos = vals;
+    }
+    return filters;
+  }
   if (isComprasMarcaSuperartSlug(reportSlug)) {
     summaryGrid.innerHTML = "";
     if (summaryContainer) summaryContainer.classList.add("hidden");
@@ -10200,6 +10220,19 @@ if (dashboardRoot) {
       appendTagMultiFilter("marcas_excluidos", filters, "marcas_excluidos");
       appendTagMultiFilter("superarts_incluidos", filters, "q_superart");
       appendTagMultiFilter("superarts_excluidos", filters, "superarts_excluidos");
+    } else if (isControlStockMensualSlug(currentReportSlug)) {
+      const mesDesde = document.getElementById("csm_mes_desde")?.value;
+      const mesHasta = document.getElementById("csm_mes_hasta")?.value;
+      if (mesDesde) filters.mes_desde = mesDesde;
+      if (mesHasta) filters.mes_hasta = mesHasta;
+      const selMarcas = document.getElementById("csm_marcas_incluidos");
+      if (selMarcas) {
+        const vals = Array.from(selMarcas.options)
+          .filter((o) => o.selected && o.value)
+          .map((o) => parseInt(o.value, 10))
+          .filter((n) => !Number.isNaN(n));
+        if (vals.length) filters.marcas_incluidos = vals;
+      }
     } else if (isComprasMarcaSuperartSlug(currentReportSlug)) {
       const periodoTipo = document.getElementById("periodo_tipo")?.value;
       if (periodoTipo) filters.periodo_tipo = periodoTipo;
@@ -10360,6 +10393,7 @@ if (dashboardRoot) {
       slug === "ventas-mensuales-licenciatarios" ||
       isFabricadosSuperartSlug(slug) ||
       isComprasMarcaSuperartSlug(slug) ||
+      isControlStockMensualSlug(slug) ||
       isSalidasMarcaSuperartSlug(slug)
     ) {
       return true;
@@ -10397,6 +10431,10 @@ if (dashboardRoot) {
     "fabricados-superart": {
       title: "Cargando fabricados por superartículo",
       subtitle: "Consultando fabricado de 1ra (Producción → Semi elaborado) por mes…",
+    },
+    "control-stock-mensual": {
+      title: "Cargando Control de Stock mensual",
+      subtitle: "Calculando Producido, Compras, Ventas, Consignación y Stock Teórico…",
     },
     "compras-marca-superart": {
       title: "Cargando compras por marca y SuperArtículo",
@@ -10846,6 +10884,29 @@ if (dashboardRoot) {
             document.dispatchEvent(
               new CustomEvent("reportDataLoaded", {
                 detail: { slug: "fabricados-superart", response: fsaResponse },
+              })
+            );
+          } finally {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                hideReportsQueryLoadingModal();
+              });
+            });
+          }
+        } else if (isControlStockMensualSlug(currentReportSlug)) {
+          try {
+            const csmResponse = {
+              data: payload.data || [],
+              totals: payload.totals || {},
+              meta: payload.meta || {},
+              notes: payload.notes || [],
+            };
+            if (window.controlStockMensualHandler?.renderTable) {
+              window.controlStockMensualHandler.renderTable(csmResponse);
+            }
+            document.dispatchEvent(
+              new CustomEvent("reportDataLoaded", {
+                detail: { slug: "control-stock-mensual", response: csmResponse },
               })
             );
           } finally {

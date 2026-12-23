@@ -35,6 +35,7 @@ from .fabricados_superart_api_views import (
     FabricadosSuperartMarcasBuscarAPIView,
     FabricadosSuperartSuperartBuscarAPIView,
 )
+from .control_stock_mensual_api_views import ControlStockMensualMarcasBuscarAPIView
 from .compras_marca_superart_api_views import (
     ComprasMarcaSuperartMarcasBuscarAPIView,
     ComprasMarcaSuperartSuperartBuscarAPIView,
@@ -473,6 +474,11 @@ urlpatterns = [
         "compras-marca-superart/marcas/buscar/",
         ComprasMarcaSuperartMarcasBuscarAPIView.as_view(),
         name="compras-marca-superart-marcas-buscar",
+    ),
+    path(
+        "control-stock-mensual/marcas/buscar/",
+        ControlStockMensualMarcasBuscarAPIView.as_view(),
+        name="control-stock-mensual-marcas-buscar",
     ),
     path(
         "compras-marca-superart/superart/buscar/",

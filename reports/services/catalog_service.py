@@ -43,6 +43,7 @@ _LEGACY_LISTADOS_SLUGS = frozenset(
         "inventario-deposito-articulo",
         "pedidos-pendientes-produccion",
         "compras-marca-superart",
+        "control-stock-mensual",
         "salidas-marca-superart",
         "resumen-ejecutivo-ventas",
         "command-center-gerencial",

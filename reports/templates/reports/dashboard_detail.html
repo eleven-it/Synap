@@ -135,7 +135,7 @@
                         </svg>
                         <span class="hidden sm:inline">Actualizar</span>
                     </button>
-                    {% if report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'uninvoiced_remitos' or report.slug == 'pedidos-pendientes' or report.slug == 'sales_summary' or report.slug == 'total-consolidado-operativo' or report.slug == 'bo-stock-facturacion' or report.slug == 'pedidos-pendientes-produccion' or report.slug == 'fabricados-superart' or report.slug == 'compras-marca-superart' or report.slug == 'salidas-marca-superart' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' or report.slug == 'ventas-marca-superart' or report.slug == 'ventas-bom-docenas' or report.slug == 'ventas-marcas-mensual' or report.slug == 'ventas-mensuales-licenciatarios' or report.slug == 'stock-existencias' or report.slug == 'inventario-deposito-articulo' or report.slug == 'comprobantes-rutas' or report.slug == 'cash_flow_detailed_movements' %}
+                    {% if report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'uninvoiced_remitos' or report.slug == 'pedidos-pendientes' or report.slug == 'sales_summary' or report.slug == 'total-consolidado-operativo' or report.slug == 'bo-stock-facturacion' or report.slug == 'pedidos-pendientes-produccion' or report.slug == 'fabricados-superart' or report.slug == 'compras-marca-superart' or report.slug == 'salidas-marca-superart' or report.slug == 'control-stock-mensual' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' or report.slug == 'ventas-marca-superart' or report.slug == 'ventas-bom-docenas' or report.slug == 'ventas-marcas-mensual' or report.slug == 'ventas-mensuales-licenciatarios' or report.slug == 'stock-existencias' or report.slug == 'inventario-deposito-articulo' or report.slug == 'comprobantes-rutas' or report.slug == 'cash_flow_detailed_movements' %}
                     <button type="button"
                             data-export-excel
                             class="inline-flex items-center gap-1.5 sm:gap-2 rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-[10px] sm:text-xs font-semibold text-green-500 hover:text-green-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-green-400 transition-all duration-300">
@@ -209,7 +209,7 @@
                         <div id="period-filters-container" class="hidden lg:col-span-6">
                             <!-- Se generará dinámicamente si hay filtros de fecha -->
                             </div>
-                        {% if report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'uninvoiced_remitos' or report.slug == 'total-consolidado-operativo' or report.slug == 'bo-stock-facturacion' or report.slug == 'pedidos-pendientes-produccion' or report.slug == 'fabricados-superart' or report.slug == 'compras-marca-superart' or report.slug == 'salidas-marca-superart' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' %}
+                        {% if report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'uninvoiced_remitos' or report.slug == 'total-consolidado-operativo' or report.slug == 'bo-stock-facturacion' or report.slug == 'pedidos-pendientes-produccion' or report.slug == 'fabricados-superart' or report.slug == 'compras-marca-superart' or report.slug == 'salidas-marca-superart' or report.slug == 'control-stock-mensual' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' %}
                         {% if report.slug != 'bo-stock-facturacion' and report.slug != 'ventas-objetivos-vs-bo' and report.slug != 'ventas-por-vendedor' and report.slug != 'ventas-por-articulo' %}
                         <!-- Fila 2: Punto de venta, Sucursales (no para BO: reporte consolidado) -->
                         <label class="flex flex-col text-xs font-semibold text-slate-500 dark:text-slate-400 gap-2 sm:col-span-3">
@@ -379,7 +379,7 @@
                         {% endif %}
                         
                         {% if is_declarative %}
-                        {% if report.slug != 'fabricados-superart' and report.slug != 'compras-marca-superart' and report.slug != 'salidas-marca-superart' %}
+                        {% if report.slug != 'fabricados-superart' and report.slug != 'compras-marca-superart' and report.slug != 'salidas-marca-superart' and report.slug != 'control-stock-mensual' %}
                         {% include "reports/includes/filters_interval.html" %}
                         {% endif %}
                         {% endif %}
@@ -400,6 +400,8 @@
                         {% elif report.slug == 'salidas-marca-superart' %}
                         {% include "reports/includes/filters_period.html" %}
                         {% include "reports/includes/filters_salidas_marca_superart.html" %}
+                        {% elif report.slug == 'control-stock-mensual' %}
+                        {% include "reports/includes/filters_control_stock_mensual.html" %}
                         {% elif report.slug == 'bo-stock-facturacion' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' or report.slug == 'ventas-marca-superart' or report.slug == 'ventas-bom-docenas' or report.slug == 'ventas-marcas-mensual' %}
                         {% include "reports/includes/filters_period_bo_dual.html" %}
                         {% elif report.slug == 'ventas-mensuales-licenciatarios' %}
@@ -421,7 +423,7 @@
                         {% if report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'uninvoiced_remitos' or report.slug == 'total-consolidado-operativo' %}
                         {% include "reports/includes/filters_sucursal_punto_venta.html" %}
                         {% endif %}
-                        {% if report.slug != 'fabricados-superart' and report.slug != 'compras-marca-superart' and report.slug != 'salidas-marca-superart' %}
+                        {% if report.slug != 'fabricados-superart' and report.slug != 'compras-marca-superart' and report.slug != 'salidas-marca-superart' and report.slug != 'control-stock-mensual' %}
                         {% include "reports/includes/filters_interval.html" %}
                         {% endif %}
                         {% if report.slug == 'comprobantes-rutas' %}
@@ -449,7 +451,7 @@
                 <p id="ventas-bom-summary-period" class="text-sm text-slate-600 dark:text-slate-400 mt-2 mb-2"></p>
                 <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Packs facturados explosionados por BOM · cantidades en docenas (pares ÷ 12)</p>
                 {% endif %}
-                {% if report.slug != 'bo-stock-facturacion' and report.slug != 'pedidos-pendientes-produccion' and report.slug != 'fabricados-superart' and report.slug != 'compras-marca-superart' and report.slug != 'salidas-marca-superart' and report.slug != 'ventas-objetivos-vs-bo' and report.slug != 'ventas-por-vendedor' and report.slug != 'ventas-por-articulo' and report.slug != 'ventas-marca-superart' and report.slug != 'ventas-marcas-mensual' and report.slug != 'ventas-mensuales-licenciatarios' and report.slug != 'stock-existencias' and report.slug != 'inventario-deposito-articulo' and report.slug != 'cash_flow_detailed_movements' %}
+                {% if report.slug != 'bo-stock-facturacion' and report.slug != 'pedidos-pendientes-produccion' and report.slug != 'fabricados-superart' and report.slug != 'compras-marca-superart' and report.slug != 'salidas-marca-superart' and report.slug != 'control-stock-mensual' and report.slug != 'ventas-objetivos-vs-bo' and report.slug != 'ventas-por-vendedor' and report.slug != 'ventas-por-articulo' and report.slug != 'ventas-marca-superart' and report.slug != 'ventas-marcas-mensual' and report.slug != 'ventas-mensuales-licenciatarios' and report.slug != 'stock-existencias' and report.slug != 'inventario-deposito-articulo' and report.slug != 'cash_flow_detailed_movements' %}
                 {% with widget=widgets|first %}
                 {% if widget %}
                 {% with widget_id=widget.id|stringformat:"s" %}
@@ -630,6 +632,75 @@
                 </section>
                 {% endif %}
 
+                {% if report.slug == 'control-stock-mensual' %}
+                <div id="control-stock-mensual-container" class="flex flex-col gap-4 w-full min-w-0">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span id="csm-periodo-badge" class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-sky-50 dark:bg-sky-900/40 text-sky-700 dark:text-sky-200">
+                            Seleccione un rango Mes/Año y presione Consultar
+                        </span>
+                        <input id="csm-search-input"
+                               type="search"
+                               placeholder="Filtrar por código, marca o artículo..."
+                               class="w-full sm:w-72 px-3 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-sky-400">
+                    </div>
+
+                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                        <div class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Producido (doc)</div>
+                            <div id="csm-kpi-producido" class="mt-1 text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">0,00</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Compras (doc)</div>
+                            <div id="csm-kpi-compras" class="mt-1 text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">0,00</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Ventas (doc)</div>
+                            <div id="csm-kpi-ventas" class="mt-1 text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">0,00</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Consignación (doc)</div>
+                            <div id="csm-kpi-consignacion" class="mt-1 text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">0,00</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Neto Período (doc)</div>
+                            <div id="csm-kpi-neto" class="mt-1 text-base font-bold tabular-nums text-sky-700 dark:text-sky-300">0,00</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Artículos</div>
+                            <div id="csm-kpi-articulos" class="mt-1 text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">0</div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2" role="tablist">
+                        <button type="button" data-csm-tab="stock_teorico" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-sky-600 text-white transition">
+                            Stock Teórico <span data-csm-tab-count="stock_teorico" class="ml-1 opacity-80">0</span>
+                        </button>
+                        <button type="button" data-csm-tab="producido" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition">
+                            Producido <span data-csm-tab-count="producido" class="ml-1 opacity-80">0</span>
+                        </button>
+                        <button type="button" data-csm-tab="compras" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition">
+                            Compras <span data-csm-tab-count="compras" class="ml-1 opacity-80">0</span>
+                        </button>
+                        <button type="button" data-csm-tab="ventas" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition">
+                            Ventas <span data-csm-tab-count="ventas" class="ml-1 opacity-80">0</span>
+                        </button>
+                        <button type="button" data-csm-tab="consignacion" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition">
+                            Consignación <span data-csm-tab-count="consignacion" class="ml-1 opacity-80">0</span>
+                        </button>
+                    </div>
+
+                    <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                        <table class="min-w-full border-collapse">
+                            <thead id="csm-table-head"></thead>
+                            <tbody id="csm-table-body"></tbody>
+                            <tfoot id="csm-table-foot"></tfoot>
+                        </table>
+                        <div id="csm-empty-state" class="hidden p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                            Sin movimientos para los filtros seleccionados.
+                        </div>
+                    </div>
+                </div>
+                {% endif %}
                 {% if report.slug == 'compras-marca-superart' %}
                 <section id="cmsa-section" class="relative mt-4 max-w-full min-w-0 overflow-x-hidden rounded-2xl border border-slate-100 bg-white shadow-lg shadow-slate-900/5 dark:border-slate-800 dark:bg-slate-950">
                     <header class="px-4 sm:px-6 py-3 border-b border-slate-100 dark:border-slate-800">
@@ -1237,7 +1308,7 @@
         </div>
     </div>
     {% if not is_declarative %}
-        {% if report.slug == 'stock-existencias' or report.slug == 'inventario-deposito-articulo' or report.slug == 'bo-stock-facturacion' or report.slug == 'pedidos-pendientes-produccion' or report.slug == 'fabricados-superart' or report.slug == 'compras-marca-superart' or report.slug == 'salidas-marca-superart' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' or report.slug == 'ventas-marca-superart' or report.slug == 'ventas-bom-docenas' or report.slug == 'ventas-marcas-mensual' or report.slug == 'ventas-mensuales-licenciatarios' or report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'comprobantes-rutas' or report.slug == 'cash_flow_detailed_movements' %}
+        {% if report.slug == 'stock-existencias' or report.slug == 'inventario-deposito-articulo' or report.slug == 'bo-stock-facturacion' or report.slug == 'pedidos-pendientes-produccion' or report.slug == 'fabricados-superart' or report.slug == 'compras-marca-superart' or report.slug == 'salidas-marca-superart' or report.slug == 'control-stock-mensual' or report.slug == 'ventas-objetivos-vs-bo' or report.slug == 'ventas-por-vendedor' or report.slug == 'ventas-por-articulo' or report.slug == 'ventas-marca-superart' or report.slug == 'ventas-bom-docenas' or report.slug == 'ventas-marcas-mensual' or report.slug == 'ventas-mensuales-licenciatarios' or report.slug == 'ventas_netas' or report.slug == 'ventas-netas' or report.slug == 'comprobantes-rutas' or report.slug == 'cash_flow_detailed_movements' %}
         {# Modal de carga compartido (petición API + render): stock, BO, ventas netas, comprobantes en ruta. fixed + z alto; flex desde JS. #}
         <div id="reports-legacy-query-loading-modal"
              class="hidden fixed inset-0 z-[9999] p-4 sm:p-8 bg-slate-950/60 backdrop-blur-sm pointer-events-auto transition-opacity duration-200"
@@ -5480,6 +5551,9 @@ document.addEventListener('DOMContentLoaded', function() {
 {% endif %}
 {% if report.slug == 'compras-marca-superart' %}
 <script src="{% static 'reports/js/compras_marca_superart.js' %}?v=20261105a"></script>
+{% endif %}
+{% if report.slug == 'control-stock-mensual' %}
+<script src="{% static 'reports/js/control_stock_mensual.js' %}?v=20261223a"></script>
 {% endif %}
 {% if report.slug == 'salidas-marca-superart' %}
 <script src="{% static 'reports/js/salidas_marca_superart.js' %}?v=20261105a"></script>

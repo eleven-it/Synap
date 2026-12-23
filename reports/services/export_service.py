@@ -551,6 +551,9 @@ class ExportService:
         if report.slug == "compras-marca-superart":
             self._generate_excel_compras_marca_superart(file_path, report, query_result, payload)
             return
+        if report.slug == "control-stock-mensual":
+            self._generate_excel_control_stock_mensual(file_path, report, query_result, payload)
+            return
         if report.slug == "salidas-marca-superart":
             self._generate_excel_salidas_marca_superart(file_path, report, query_result, payload)
             return
@@ -1968,6 +1971,123 @@ class ExportService:
                 ws.append(row)
         wb.save(file_path)
         logger.info("Excel salidas-marca-superart: %s", file_path)
+
+    def _generate_excel_control_stock_mensual(
+        self,
+        file_path,
+        report,
+        query_result,
+        payload,
+    ) -> None:
+        import openpyxl
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+
+        extra = (query_result.meta or {}).get("extra") or {}
+        ctx = extra.get("control_stock_mensual") or {}
+        meses_cols = ctx.get("meses_columnas") or []
+        meses = [c.get("ym") for c in meses_cols if c.get("ym")]
+        meses_labels = [c.get("label") or c.get("ym") for c in meses_cols if c.get("ym")]
+
+        header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
+        header_font = Font(color="FFFFFF", bold=True)
+        total_font = Font(bold=True)
+        total_fill = PatternFill(start_color="E8EEF5", end_color="E8EEF5", fill_type="solid")
+        num_fmt = "#,##0.00"
+
+        def _style_sheet(ws, num_start_col: int, total_row_idx: int) -> None:
+            ws.freeze_panes = "A2"
+            for cell in ws[1]:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            for row in ws.iter_rows(min_row=2, max_row=ws.max_row, min_col=num_start_col, max_col=ws.max_column):
+                for cell in row:
+                    cell.number_format = num_fmt
+            if total_row_idx >= 2:
+                for cell in ws[total_row_idx]:
+                    cell.font = total_font
+                    cell.fill = total_fill
+            for col_idx in range(1, ws.max_column + 1):
+                col_letter = get_column_letter(col_idx)
+                max_len = 10
+                for row_idx in range(1, min(ws.max_row, 500) + 1):
+                    val = ws.cell(row=row_idx, column=col_idx).value
+                    if val is not None:
+                        max_len = max(max_len, len(str(val)))
+                ws.column_dimensions[col_letter].width = min(max_len + 3, 46)
+
+        wb = openpyxl.Workbook()
+
+        # 1. Stock Teorico
+        ws_st = wb.active
+        ws_st.title = "Stock Teorico"
+        ws_st.append([
+            "Código Art.",
+            "Marca",
+            "Artículo",
+            "Producido",
+            "Compras",
+            "Ventas",
+            "Consignacion",
+            "Neto Período",
+        ])
+        st = ctx.get("stock_teorico") or {}
+        for r in st.get("filas") or []:
+            ws_st.append([
+                r.get("codigo_art") or "",
+                r.get("marca") or "",
+                r.get("articulo") or "",
+                float(r.get("producido") or 0.0),
+                float(r.get("compras") or 0.0),
+                float(r.get("ventas") or 0.0),
+                float(r.get("consignacion") or 0.0),
+                float(r.get("neto_periodo") or 0.0),
+            ])
+        st_tot = st.get("totales") or {}
+        ws_st.append([
+            "TOTAL",
+            "",
+            f"{int(st.get('cantidad_articulos') or 0)} artículos",
+            float(st_tot.get("producido") or 0.0),
+            float(st_tot.get("compras") or 0.0),
+            float(st_tot.get("ventas") or 0.0),
+            float(st_tot.get("consignacion") or 0.0),
+            float(st_tot.get("neto_periodo") or 0.0),
+        ])
+        _style_sheet(ws_st, num_start_col=4, total_row_idx=ws_st.max_row)
+
+        # 2..5. Movement sheets
+        for key, sheet_title in (
+            ("producido", "Producido"),
+            ("compras", "Compras"),
+            ("ventas", "Ventas"),
+            ("consignacion", "Consignacion"),
+        ):
+            ws = wb.create_sheet(title=sheet_title)
+            ws.append(["Marca", "SuperArtículo", "Artículo"] + meses_labels + ["TotalDoc"])
+            tabla = ctx.get(key) or {}
+            for r in tabla.get("filas") or []:
+                por_mes = r.get("por_mes") or {}
+                row = [
+                    r.get("marca") or "",
+                    r.get("superart") or "",
+                    r.get("articulo") or "",
+                ]
+                for ym in meses:
+                    row.append(float(por_mes.get(ym) or 0.0))
+                row.append(float(r.get("total_doc") or 0.0))
+                ws.append(row)
+            tot_mes = tabla.get("totales_mes") or {}
+            tot_row = ["TOTAL", "", f"{int(tabla.get('cantidad_articulos') or 0)} artículos"]
+            for ym in meses:
+                tot_row.append(float(tot_mes.get(ym) or 0.0))
+            tot_row.append(float(tabla.get("total_doc") or 0.0))
+            ws.append(tot_row)
+            _style_sheet(ws, num_start_col=4, total_row_idx=ws.max_row)
+
+        wb.save(file_path)
+        logger.info("Excel control-stock-mensual: %s", file_path)
 
     def get_file_response(self, export_result: ExportResult) -> HttpResponse:
         """

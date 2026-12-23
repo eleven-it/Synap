@@ -20,6 +20,8 @@ from .permissions import (
     user_can_access_inventario_deposito,
     FABRICADOS_SUPERART_SLUG,
     user_can_access_fabricados_superart,
+    CONTROL_STOCK_MENSUAL_SLUG,
+    user_can_access_control_stock_mensual,
     user_can_access_pedidos_pendientes_produccion,
 )
 from .services.semantic_service import SemanticService
@@ -115,6 +117,12 @@ class ReportQueryAPIView(APIView):
             if not user_can_access_fabricados_superart(request.user):
                 return Response(
                     {"detail": "Fabricados por superartículo no permitido."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        elif report.slug == CONTROL_STOCK_MENSUAL_SLUG:
+            if not user_can_access_control_stock_mensual(request.user):
+                return Response(
+                    {"detail": "Control de Stock mensual no permitido."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
         elif report.is_operational() and not OperationalReportsPermission().has_permission(request, self):
@@ -459,6 +467,12 @@ class ReportExportAPIView(APIView):
             if not user_can_access_fabricados_superart(request.user):
                 return Response(
                     {"detail": "Fabricados por superartículo no permitido."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        elif report.slug == CONTROL_STOCK_MENSUAL_SLUG:
+            if not user_can_access_control_stock_mensual(request.user):
+                return Response(
+                    {"detail": "Control de Stock mensual no permitido."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
         elif report.is_operational() and not OperationalReportsPermission().has_permission(request, self):
