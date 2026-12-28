@@ -172,26 +172,46 @@ def buscar_proveedores(
 
 
 def get_id_art_por_codigo(
-    base_empresa: str, codigo_articulo: str
+    base_empresa: str, codigo_articulo: str, *, id_art: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
     """
-    Obtiene IDArt y Descripcion (NombreArticulo) desde articulo por CodigoArticulo.
-    Paridad búsqueda artículo en PRemito / Data_Articulo.
+    Resuelve un artículo por código de sistema, manual, EAN o IDArt.
+    La búsqueda del remito y el lector usan los mismos códigos de stock.
     Devuelve None si no existe o dict con IDArt, CodigoArticulo, Descripcion.
     """
-    if not codigo_articulo or not str(codigo_articulo).strip():
+    if id_art is None and (not codigo_articulo or not str(codigo_articulo).strip()):
         return None
     try:
         with get_connection(base_empresa) as conn:
             cursor = conn.cursor()
+            cursor.execute("SHOW COLUMNS FROM articulo")
+            columnas = {str(fila[0]) for fila in cursor.fetchall()}
+            filtro_activo = "COALESCE(anulado, 'No') = 'No' AND " if "anulado" in columnas else ""
+            if id_art is not None:
+                cursor.execute(
+                    "SELECT IDArt, COALESCE(CAST(CodigoArticulo AS CHAR), '') AS CodigoArticulo, "
+                    "COALESCE(NombreArticulo, '') AS Descripcion FROM articulo WHERE "
+                    + filtro_activo + "IDArt = %s LIMIT 1",
+                    [id_art],
+                )
+                row = cursor.fetchone()
+                cursor.close()
+                return dict(zip(("IDArt", "CodigoArticulo", "Descripcion"), row)) if row else None
+            codigo = str(codigo_articulo).strip()
+            prioridad = [campo for campo in ("NroCodBarraF", "NroCodBarra", "id_manual",
+                                             "CodigoArticuloT", "CodigoArticulo", "IDArt")
+                         if campo in columnas]
+            condiciones = [f"CAST({campo} AS CHAR) = %s" for campo in prioridad]
+            orden = " ".join(
+                f"WHEN CAST({campo} AS CHAR) = %s THEN {indice}"
+                for indice, campo in enumerate(prioridad)
+            )
             cursor.execute(
-                """
-                SELECT IDArt, COALESCE(CodigoArticulo, '') AS CodigoArticulo, COALESCE(NombreArticulo, '') AS Descripcion
-                FROM articulo
-                WHERE COALESCE(anulado, 'No') = 'No' AND (CodigoArticulo = %s OR id_manual = %s)
-                LIMIT 1
-                """,
-                [str(codigo_articulo).strip(), str(codigo_articulo).strip()],
+                "SELECT IDArt, COALESCE(CAST(CodigoArticulo AS CHAR), '') AS CodigoArticulo, "
+                "COALESCE(NombreArticulo, '') AS Descripcion FROM articulo "
+                "WHERE " + filtro_activo + "(" + " OR ".join(condiciones) + ") "
+                "ORDER BY CASE " + orden + " ELSE 99 END, IDArt LIMIT 1",
+                [codigo] * (len(prioridad) * 2),
             )
             row = cursor.fetchone()
             cursor.close()

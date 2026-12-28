@@ -124,6 +124,18 @@ def transferencia_recepcion_view(request, id_transferencia):
             messages.success(request, "Recepción validada. Las diferencias y el usuario quedaron registrados.")
             return redirect("stock:transferencia_recepcion", id_transferencia=id_transferencia)
         messages.error(request, resultado.get("error") or "No se pudo registrar la recepción.")
+    if transferencia["estado"] == "Pendiente":
+        lineas = transferencia.get("renglones") or []
+        try:
+            from ecom.services.catalogo_producto import fotos_urls_articulos
+            fotos = fotos_urls_articulos(
+                base, [linea.get("IDArt") for linea in lineas], max_ids=50,
+                site_url=request.build_absolute_uri("/").rstrip("/"),
+            )
+        except Exception:
+            fotos = {}
+        for linea in lineas:
+            linea["foto_url"] = fotos.get(int(linea.get("IDArt") or 0), "")
     return render(request, "stock/transferencia_recepcion.html", {
         "transferencia": transferencia,
     })

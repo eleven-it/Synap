@@ -1,8 +1,9 @@
 {% extends "base_app.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block title %}Ingreso Mov. Stock | Synap{% endblock %}
 {% block content %}
 {% csrf_token %}
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
 {% if request.is_mobile %}
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 {% endif %}
@@ -56,8 +57,8 @@
   .ims-context-summary span.font-semibold { color: rgb(30 41 59); }
   .dark .ims-context-summary span.font-semibold { color: rgb(226 232 240); }
 </style>
-<div class="mx-auto flex w-full min-w-0 max-w-none flex-col px-3 py-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pb-24" x-data="ingresoMovStock()" x-init="init()">
-  <div class="mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 shadow-md sm:px-4">
+<div class="sw-page mx-auto flex w-full min-w-0 max-w-none flex-col px-3 py-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pb-24" x-data="ingresoMovStock()" x-init="init()">
+  <div class="sw-hero mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 shadow-md sm:px-4">
     <header class="flex flex-wrap items-center gap-x-3 gap-y-1">
       <div class="flex min-w-0 flex-wrap items-center gap-2">
         <h1 class="text-base font-bold tracking-tight text-white sm:text-lg">Ingreso Mov. Stock</h1>
@@ -93,7 +94,7 @@
   </div>
 
   <!-- Cabecera del movimiento — contexto denso (concepto «pedido masivo»), colapsable -->
-  <div x-data="{ contextoAbierto: true }" class="ims-context-card mb-3 flex-shrink-0 rounded-xl border border-purple-200/70 px-3 py-2.5 shadow-sm dark:border-purple-900/40">
+  <div x-data="{ contextoAbierto: true }" class="sw-context ims-context-card mb-3 flex-shrink-0 rounded-xl border border-purple-200/70 px-3 py-2.5 shadow-sm dark:border-purple-900/40">
     <!-- Eyebrow + chevron expandir/compactar -->
     <div class="flex items-center justify-between gap-2">
       <p class="text-[10px] font-semibold uppercase tracking-wider text-purple-700/80 dark:text-purple-300/80">Cabecera del movimiento</p>
@@ -265,12 +266,17 @@
   </div>
 
   <!-- Artículos: workspace principal (tabla única con fila de búsqueda) -->
-  <section class="mb-3 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
+  <section class="sw-articles mb-3 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
     <div class="flex flex-shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2 dark:border-slate-700">
       <div class="flex min-w-0 items-center gap-2">
         <span class="material-icons shrink-0 text-lg text-purple-600 dark:text-purple-400">inventory_2</span>
         <h2 class="text-sm font-semibold text-slate-900 dark:text-white">Artículos</h2>
         <span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200" x-text="renglones.length + (renglones.length === 1 ? ' renglón' : ' renglones')"></span>
+      </div>
+      <button type="button" x-show="Object.keys(articulosSeleccionados).length" x-cloak @click="abrirSeleccionBusqueda()" class="rounded-lg border border-purple-400 px-3 py-1.5 text-xs font-semibold text-purple-700 dark:text-purple-200" x-text="'Revisar seleccionados (' + Object.keys(articulosSeleccionados).length + ')'"></button>
+      <div class="inline-flex rounded-lg border border-slate-300 p-0.5 text-xs dark:border-slate-600" role="group" aria-label="Vista de resultados de artículos">
+        <button type="button" @click="vistaBusqueda = 'lista'; buscarArticulos()" :aria-pressed="vistaBusqueda === 'lista'" :class="vistaBusqueda === 'lista' ? 'bg-purple-600 text-white' : 'text-slate-700 dark:text-slate-200'" class="rounded-md px-3 py-1.5">Lista</button>
+        <button type="button" @click="vistaBusqueda = 'galeria'; buscarArticulos()" :aria-pressed="vistaBusqueda === 'galeria'" :class="vistaBusqueda === 'galeria' ? 'bg-purple-600 text-white' : 'text-slate-700 dark:text-slate-200'" class="rounded-md px-3 py-1.5">Galería</button>
       </div>
     </div>
     <div class="min-w-0 flex-1 overflow-hidden p-3">
@@ -315,7 +321,7 @@
             <div class="flex items-start justify-between gap-2 mb-2">
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium text-gray-900 dark:text-white truncate" x-text="r.Descripcion || '—'"></p>
-                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5" x-text="'Sistema: ' + (r.CodigoArticulo || '—') + ' · ID: ' + r.IDArt + ' · Manual: ' + (r.id_manual || '—')"></p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5" x-text="'IDArt: ' + r.IDArt + ' · Manual: ' + (r.id_manual || '—')"></p>
               </div>
               <button type="button" @click="quitarRenglon(r.Orden)" class="p-1.5 rounded text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 flex-shrink-0"><span class="material-icons text-lg">delete</span></button>
             </div>
@@ -405,10 +411,12 @@
       <div id="lista-resultados-busqueda" x-ref="listaResultadosBusqueda" x-show="dropdownSugerencias.length > 0" x-cloak x-transition
         @click.outside="cerrarDropdownSiFueraDeBusqueda($event)"
         role="listbox"
+        :class="vistaBusqueda === 'galeria' ? 'grid gap-2 p-2 sm:grid-cols-2 xl:grid-cols-3' : ''"
         class="mb-2 max-h-72 min-h-[2rem] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-600 dark:bg-slate-800">
         <template x-for="(a, i) in dropdownSugerencias" :key="'art-' + (a.IDArt || a.esMensajeSinResultados || i) + '-' + i">
-          <div class="border-b border-slate-100 last:border-0 dark:border-slate-700">
+          <div class="flex items-center gap-2 border-b border-slate-100 last:border-0 dark:border-slate-700">
             <div x-show="a.esMensajeSinResultados" class="cursor-default px-3 py-2 text-sm italic text-slate-500 dark:text-slate-400" x-text="a.Descripcion || 'No hay artículos'"></div>
+            <input type="checkbox" x-show="!a.esMensajeSinResultados" :checked="estaSeleccionadoBusqueda(a)" @change="toggleSeleccionBusqueda(a)" :disabled="(parseInt(cabecera.motivo_movimiento, 10) === 6 && cabecera.nro_pedi) || a.lote_articulo === 'Si' || a.serie_articulo === 'Si'" :aria-label="'Seleccionar ' + (a.Descripcion || 'artículo')" :title="a.lote_articulo === 'Si' || a.serie_articulo === 'Si' ? 'Agregar individualmente para registrar lote o serie' : ''" class="ml-3 h-4 w-4 shrink-0 rounded border-slate-300 text-purple-700 disabled:opacity-40">
             <button type="button" x-show="!a.esMensajeSinResultados"
               role="option"
               :aria-selected="idxDropdown === i"
@@ -416,13 +424,42 @@
               @click="seleccionarArticuloFilaBusqueda(a)"
               @mouseenter="idxDropdown = i"
               :class="idxDropdown === i ? 'bg-purple-50 text-purple-900 dark:bg-purple-900/40 dark:text-purple-100' : 'text-slate-900 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-700/50'"
-              class="w-full px-3 py-2 text-left text-sm font-medium focus:outline-none"
+              class="sw-gallery-item min-w-0 flex-1 px-3 py-2 text-left text-sm font-medium focus:outline-none"
               :title="a.Descripcion || ''">
+              <span x-show="vistaBusqueda === 'galeria'" class="sw-gallery-photo float-left mr-3" aria-hidden="true">
+                <img x-show="a.foto_url" :src="a.foto_url || ''" :alt="a.Descripcion || 'Artículo'" loading="lazy" @error="a.foto_url = ''">
+                <span x-show="!a.foto_url" class="material-icons text-slate-400">image_not_supported</span>
+              </span>
               <span class="block truncate" x-text="a.Descripcion || '—'"></span>
-              <span class="block truncate text-[11px] font-normal text-slate-500 dark:text-slate-300" x-text="'Sistema: ' + (a.CodigoArticulo || '—') + ' · ID: ' + (a.IDArt || '—') + ' · Manual: ' + (a.id_manual || '—')"></span>
+              <span class="block truncate text-[11px] font-normal text-slate-500 dark:text-slate-300" x-text="'IDArt: ' + (a.IDArt || '—') + ' · Manual: ' + (a.id_manual || '—')"></span>
+              <span x-show="vistaBusqueda === 'galeria'" class="block truncate text-[11px] font-normal text-slate-500 dark:text-slate-300" x-text="'EAN: ' + (a.NroCodBarraF || a.NroCodBarra || '—')"></span>
             </button>
           </div>
         </template>
+      </div>
+
+      <div x-show="seleccionBusquedaAbierta" x-cloak class="fixed inset-0 z-[100] flex justify-end" role="dialog" aria-modal="true" aria-label="Artículos seleccionados" @keydown.escape.window="if (!agregandoSeleccionados) seleccionBusquedaAbierta = false">
+        <button type="button" @click="if (!agregandoSeleccionados) seleccionBusquedaAbierta = false" class="absolute inset-0 bg-slate-950/60" aria-label="Cerrar selección"></button>
+        <aside class="relative flex h-full w-full max-w-xl flex-col bg-white shadow-2xl dark:bg-slate-900">
+          <header class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700"><h3 class="text-lg font-bold text-slate-900 dark:text-white">Artículos seleccionados</h3><button type="button" @click="seleccionBusquedaAbierta = false" :disabled="agregandoSeleccionados" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-600">Cerrar</button></header>
+          <div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+            <template x-for="item in Object.values(articulosSeleccionados)" :key="item.articulo.IDArt">
+              <div class="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                <p class="text-sm font-semibold text-slate-900 dark:text-white" x-text="item.articulo.Descripcion"></p>
+                <p class="text-[11px] text-slate-500 dark:text-slate-300" x-text="'IDArt: ' + item.articulo.IDArt + ' · Manual: ' + (item.articulo.id_manual || '—')"></p>
+                <div class="mt-2 flex flex-wrap items-end gap-2">
+                  <label class="text-xs text-slate-700 dark:text-slate-200"><span x-text="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 'Saldo final' : 'Cantidad'"></span><input type="number" x-model="item.cantidad" :min="parseInt(cabecera.motivo_movimiento, 10) === 2 ? 0 : 0.000001" step="any" :disabled="agregandoSeleccionados" class="mt-1 block w-24 rounded-lg border border-slate-300 bg-white p-2 text-right text-sm dark:border-slate-600 dark:bg-slate-800"></label>
+                  <label x-show="mostrarEmbalaje" class="text-xs text-slate-700 dark:text-slate-200">Presentación<select x-model="item.tipo_unidad" :disabled="agregandoSeleccionados || item.articulo.lote_articulo === 'Si' || item.articulo.serie_articulo === 'Si'" class="mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-600 dark:bg-slate-800"><template x-for="opt in opcionesTipoUnidad" :key="opt.value"><option :value="opt.value" x-text="opt.label"></option></template></select></label>
+                  <label x-show="puedeCambiarES" class="text-xs text-slate-700 dark:text-slate-200">Movimiento<select x-model="item.ES" :disabled="agregandoSeleccionados" class="mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-600 dark:bg-slate-800"><option value="E">Entrada</option><option value="S">Salida</option></select></label>
+                  <label x-show="mostrarUnidadPeso" class="text-xs text-slate-700 dark:text-slate-200">Peso<input type="number" x-model="item.unidad_art_peso" min="0" step="0.001" :disabled="agregandoSeleccionados" class="mt-1 block w-24 rounded-lg border border-slate-300 bg-white p-2 text-right text-sm dark:border-slate-600 dark:bg-slate-800"></label>
+                  <button type="button" @click="quitarSeleccionBusqueda(item.articulo)" :disabled="agregandoSeleccionados" class="ml-auto rounded-lg border border-red-300 px-3 py-2 text-xs text-red-700 dark:text-red-300">Quitar</button>
+                </div>
+                <p class="mt-1 text-xs text-slate-500 dark:text-slate-300" x-text="equivalenciaMovimiento(item.cantidad, item.tipo_unidad, item.articulo.IDArt)"></p>
+              </div>
+            </template>
+          </div>
+          <footer class="border-t border-slate-200 p-4 dark:border-slate-700"><p x-show="seleccionProgreso" x-text="seleccionProgreso" class="mb-2 text-sm text-slate-700 dark:text-slate-200"></p><button type="button" @click="agregarSeleccionadosBusqueda()" :disabled="agregandoSeleccionados || !Object.keys(articulosSeleccionados).length" class="w-full rounded-lg bg-purple-700 px-4 py-3 font-semibold text-white disabled:opacity-50">Agregar seleccionados</button></footer>
+        </aside>
       </div>
 
       <!-- Desktop: tabla de renglones -->
@@ -862,6 +899,11 @@ document.addEventListener('alpine:init', function() {
         detalle: ''
       },
       busquedaArt: '',
+      vistaBusqueda: 'lista',
+      articulosSeleccionados: {},
+      seleccionBusquedaAbierta: false,
+      agregandoSeleccionados: false,
+      seleccionProgreso: '',
       sugerencias: [],
       mostrarSugerenciasNueva: false,
       nuevoRenglon: { IDArt: null, CodigoArticulo: '', Descripcion: '', cantidad: 1, ES: 'E' },
@@ -1218,6 +1260,7 @@ document.addEventListener('alpine:init', function() {
         const urlBase = '{% url "stock:api_ingreso_articulos" %}';
         try {
           const params = new URLSearchParams({ q: q, detalle: '1', limit: esArmadoDesarmado ? '50' : '15' });
+          if (this.vistaBusqueda === 'galeria') params.set('fotos', '1');
           if (this.cabecera.deposito_origen) params.set('id_deposito', String(this.cabecera.deposito_origen));
           if (esArmadoDesarmado) params.set('solo_ensamblados', '1');
           const url = urlBase + (urlBase.indexOf('?') >= 0 ? '&' : '?') + params.toString();
@@ -1395,7 +1438,7 @@ document.addEventListener('alpine:init', function() {
         if (parseInt(this.cabecera.motivo_movimiento, 10) === 2) this.filaBusqueda.cantidad = '';
         if (a.presentacion) this.presentacionesArticulos[Number(a.IDArt)] = a.presentacion;
         else this.cargarPresentacionArticulo(a.IDArt);
-        this.filaBusqueda.texto = (a.id_manual || a.CodigoArticulo || '') + ' - ' + (a.Descripcion || '');
+        this.filaBusqueda.texto = a.Descripcion || '';
         this.filaBusqueda.tipo_unidad = (a.lote_articulo === 'Si' || a.serie_articulo === 'Si') ? 'Unidad'
           : (this.filaBusqueda.tipo_unidad || this.tipo_unidad_defecto || 'Unidad');
         this.filaBusqueda.mostrarSugerencias = false;
@@ -1407,6 +1450,74 @@ document.addEventListener('alpine:init', function() {
           const self = this;
           this.$nextTick(async function() { await self.confirmarFilaBusqueda(); });
         }
+      },
+      estaSeleccionadoBusqueda(a) {
+        return Boolean(a && this.articulosSeleccionados[String(a.IDArt)]);
+      },
+      toggleSeleccionBusqueda(a) {
+        if (!a || !a.IDArt || a.lote_articulo === 'Si' || a.serie_articulo === 'Si' || (parseInt(this.cabecera.motivo_movimiento, 10) === 6 && this.cabecera.nro_pedi)) return;
+        const id = String(a.IDArt);
+        const siguiente = { ...this.articulosSeleccionados };
+        if (siguiente[id]) delete siguiente[id];
+        else {
+          siguiente[id] = { articulo: a, cantidad: parseInt(this.cabecera.motivo_movimiento, 10) === 2 ? '' : 1,
+            tipo_unidad: this.tipo_unidad_defecto || 'Unidad', ES: this.getDefaultES(), unidad_art_peso: a.unidad_art_peso ?? null };
+        }
+        this.articulosSeleccionados = siguiente;
+      },
+      quitarSeleccionBusqueda(a) {
+        const siguiente = { ...this.articulosSeleccionados };
+        delete siguiente[String(a.IDArt)];
+        this.articulosSeleccionados = siguiente;
+        if (!Object.keys(siguiente).length) this.seleccionBusquedaAbierta = false;
+      },
+      abrirSeleccionBusqueda() {
+        if (!Object.keys(this.articulosSeleccionados).length) return;
+        this.seleccionProgreso = '';
+        for (const item of Object.values(this.articulosSeleccionados)) {
+          if (item.articulo.presentacion) this.presentacionesArticulos[Number(item.articulo.IDArt)] = item.articulo.presentacion;
+          else this.cargarPresentacionArticulo(item.articulo.IDArt);
+        }
+        this.seleccionBusquedaAbierta = true;
+      },
+      async agregarSeleccionadosBusqueda() {
+        if (this.agregandoSeleccionados) return;
+        if (!this.cabeceraMinimaCompleta) { this.seleccionProgreso = 'Completá la cabecera antes de agregar artículos.'; return; }
+        if (parseInt(this.cabecera.motivo_movimiento, 10) === 6 && this.cabecera.nro_pedi) { this.seleccionProgreso = 'Esta transferencia usa un PEDI; editá sus renglones importados.'; return; }
+        const items = Object.values(this.articulosSeleccionados);
+        const ajuste = parseInt(this.cabecera.motivo_movimiento, 10) === 2;
+        for (const item of items) {
+          const cantidad = Number(item.cantidad);
+          if (item.cantidad === '' || !Number.isFinite(cantidad) || (ajuste ? cantidad < 0 : cantidad <= 0)) { this.seleccionProgreso = 'Ingresá una cantidad válida para cada artículo.'; return; }
+          if (ajuste && (item.articulo.lote_articulo === 'Si' || item.articulo.serie_articulo === 'Si')) { this.seleccionProgreso = 'Los ajustes con lote o serie se realizan desde Inventario físico.'; return; }
+          if (item.tipo_unidad !== 'Unidad') {
+            const presentacion = this.presentacionesArticulos[Number(item.articulo.IDArt)] || item.articulo.presentacion;
+            if (!presentacion) { this.seleccionProgreso = 'Esperá a que se consulten las equivalencias de presentación.'; return; }
+            const factor = Number(presentacion[item.tipo_unidad === 'Display' ? 'unidades_display' : 'unidades_bulto']);
+            if (!(factor > 0)) { this.seleccionProgreso = `${item.articulo.Descripcion} no admite ${item.tipo_unidad.toLowerCase()}.`; return; }
+          }
+        }
+        this.agregandoSeleccionados = true;
+        for (const [index, item] of items.entries()) {
+          const a = item.articulo;
+          this.seleccionProgreso = `Agregando ${index + 1} de ${items.length}: ${a.Descripcion}`;
+          const cantidad = Number(item.cantidad);
+          const es = this.puedeCambiarES ? item.ES : this.getDefaultES();
+          const body = { IDArt: a.IDArt, CodigoArticulo: a.CodigoArticulo, Descripcion: a.Descripcion,
+            id_manual: a.id_manual || null, Cantidad: cantidad, ES: es,
+            CodDeposito: this.cabecera.deposito_origen, cod_deposito_destino: this.mostrarDepDestino ? this.cabecera.deposito_destino : null,
+            marca: a.marca || null, multiplicador_vta: a.multiplicador_vta ?? null, cantidad_uni: a.cantidad_uni ?? null,
+            tipo_unidad: item.tipo_unidad, unidad_art_peso: item.unidad_art_peso !== '' ? item.unidad_art_peso : null };
+          try {
+            const respuesta = await fetch('{% url "stock:api_ingreso_renglon_add" %}', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken}, body: JSON.stringify(body)});
+            const datos = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok) { this.seleccionProgreso = `No se agregó ${a.Descripcion}: ${datos.error || 'error del servidor'}. Los anteriores ya están en la grilla.`; break; }
+            this.renglones = this.normalizarRenglones(datos.renglones || []);
+            this.quitarSeleccionBusqueda(a);
+          } catch (_) { this.seleccionProgreso = `No se agregó ${a.Descripcion}: error de conexión. Los anteriores ya están en la grilla.`; break; }
+        }
+        this.agregandoSeleccionados = false;
+        if (!Object.keys(this.articulosSeleccionados).length) { this.seleccionBusquedaAbierta = false; this.seleccionProgreso = ''; }
       },
       async buscarCodigoExacto(texto) {
         const params = new URLSearchParams({ codigo: texto });
@@ -1683,6 +1794,7 @@ document.addEventListener('alpine:init', function() {
         if (!r.ok) { this.mensajeError = d.error || 'Error al agregar.'; return; }
         this.renglones = this.normalizarRenglones(d.renglones || []);
         this.filaBusqueda.texto = '';
+        if (this.articulosSeleccionados[String(a.IDArt)]) this.quitarSeleccionBusqueda(a);
         this.filaBusqueda.articuloSeleccionado = null;
         this.filaBusqueda.cantidad = parseInt(this.cabecera.motivo_movimiento, 10) === 2 ? '' : 1;
         this.filaBusqueda.unidad_art_peso = null;

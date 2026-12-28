@@ -4,10 +4,15 @@ from . import views
 from . import api_views
 from . import mobile_views
 from . import prep_cajas_views
+from . import articulo_actualizacion_views
 
 app_name = "stock"
 
 urlpatterns = [
+    path("articulos/actualizacion-rapida/", articulo_actualizacion_views.pagina, name="articulo_actualizacion"),
+    path("articulos/actualizacion-rapida/buscar/", articulo_actualizacion_views.buscar, name="articulo_actualizacion_buscar"),
+    path("articulos/actualizacion-rapida/<int:id_articulo>/", articulo_actualizacion_views.ficha, name="articulo_actualizacion_ficha"),
+    path("articulos/foto/<int:id_foto>/", articulo_actualizacion_views.foto, name="articulo_actualizacion_foto"),
     path("preparacion-cajas/", prep_cajas_views.pagina, name="prep_cajas"),
     path("api/preparacion-cajas/buscar/", prep_cajas_views.buscar, name="prep_cajas_buscar"),
     path("api/preparacion-cajas/<int:codigo_prep>/", prep_cajas_views.estado, name="prep_cajas_estado"),

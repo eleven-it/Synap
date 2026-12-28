@@ -86,6 +86,16 @@ def control_detalle(request, id_control):
                 raise ValueError("Acción inválida.")
             return JsonResponse({"ok": True, **result})
         control, lineas, lecturas = service.detalle(base, id_control)
+        try:
+            from ecom.services.catalogo_producto import fotos_urls_articulos
+            fotos = fotos_urls_articulos(
+                base, [linea.get("IDArt") for linea in lineas], max_ids=50,
+                site_url=request.build_absolute_uri("/").rstrip("/"),
+            )
+        except Exception:
+            fotos = {}
+        for linea in lineas:
+            linea["foto_url"] = fotos.get(int(linea.get("IDArt") or 0), "")
         return render(request, "compras/control_entrada_movil.html",
                       {"control": control, "lineas": lineas,
                        "lecturas": lecturas, "depositos": depositos,

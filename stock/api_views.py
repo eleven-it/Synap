@@ -141,6 +141,17 @@ def api_ingreso_articulos(request):
         except Exception as e:
             logger.warning("Búsqueda ensamblados fallida: %s", e)
             items = []
+        if request.GET.get("fotos") == "1" and items:
+            try:
+                from ecom.services.catalogo_producto import fotos_urls_articulos
+                fotos = fotos_urls_articulos(
+                    ctx["base_empresa"], [item.get("IDArt") for item in items],
+                    max_ids=50, site_url=request.build_absolute_uri("/").rstrip("/"),
+                )
+            except Exception:
+                fotos = {}
+            for item in items:
+                item["foto_url"] = fotos.get(int(item.get("IDArt") or 0), "")
         return JsonResponse({"articulos": items, "solo_ensamblados": True})
     if detalle:
         limit_detalle = min(limit, 15)
@@ -153,6 +164,17 @@ def api_ingreso_articulos(request):
             items = svc.buscar_articulos(ctx["base_empresa"], q, limit=limit)
     else:
         items = svc.buscar_articulos(ctx["base_empresa"], q, limit=limit)
+    if request.GET.get("fotos") == "1" and items:
+        try:
+            from ecom.services.catalogo_producto import fotos_urls_articulos
+            fotos = fotos_urls_articulos(
+                ctx["base_empresa"], [item.get("IDArt") for item in items],
+                max_ids=50, site_url=request.build_absolute_uri("/").rstrip("/"),
+            )
+        except Exception:
+            fotos = {}
+        for item in items:
+            item["foto_url"] = fotos.get(int(item.get("IDArt") or 0), "")
     return JsonResponse({"articulos": items})
 
 

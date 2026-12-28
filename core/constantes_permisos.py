@@ -162,6 +162,7 @@ PERMISOS_POR_MODULO = {
         ("stock.inventario_fisico.gestionar", "Gestionar campañas de inventario físico"),
         ("stock.inventario_fisico.autorizar", "Autorizar y aplicar ajustes de inventario físico"),
         ("stock.preparacion_cajas", "Armado de cajas"),
+        ("stock.articulos.actualizar", "Actualizar códigos de barras y fotos de artículos"),
     ],
     "Producción (MPR)": [
         ("mpr.ver", "Ver módulo Producción (MPR)"),

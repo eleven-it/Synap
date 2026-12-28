@@ -36,6 +36,7 @@ function conteoInvFisico() {
     _bloqueoWedgeHasta: 0,
     articuloSel: null,
     cantidadInput: '',
+    tipoPresentacion: 'Unidad',
     codigoManual: '',
     resultadosBusqueda: [],
     indiceSugerencia: -1,
@@ -63,6 +64,17 @@ function conteoInvFisico() {
 
     get yaContadoActual() {
       return !!(this.articuloSel && this.contadosLocal.has(this.articuloSel.id_articulo));
+    },
+
+    get factorConteo() {
+      if (!this.articuloSel) return 1;
+      if (this.tipoPresentacion === 'Display') return Number(this.articuloSel.unidades_display || 0);
+      if (this.tipoPresentacion === 'Bulto') return Number(this.articuloSel.unidades_bulto || 0);
+      return 1;
+    },
+
+    get cantidadUnidadesBase() {
+      return Math.round(Number(this.cantidadInput || 0) * this.factorConteo * 1000000) / 1000000;
     },
 
     get avisoCantidad() {
@@ -459,11 +471,14 @@ function conteoInvFisico() {
       }
     },
 
-    async seleccionarArticulo(art) {
+    async seleccionarArticulo(art, tipoEscaneado) {
       if (!art) return;
       this.articuloSel = art;
       this.cantidadPrevia = '';
       this.cantidadInput = '';
+      this.tipoPresentacion = 'Unidad';
+      if (tipoEscaneado === 'Display' && Number(art.unidades_display) > 1) this.tipoPresentacion = 'Display';
+      if (tipoEscaneado === 'Bulto' && Number(art.unidades_bulto) > 1) this.tipoPresentacion = 'Bulto';
       this.cerrarIngresoManual();
       this.mensajeError = '';
       this.mensajeOk = '';
@@ -597,7 +612,10 @@ function conteoInvFisico() {
         this.abrirIngresoManual();
         return;
       }
-      await this.seleccionarArticulo(art);
+      var tipo = 'Unidad';
+      if (codigo === art.ean_bulto) tipo = 'Bulto';
+      else if (codigo === art.ean_display) tipo = 'Display';
+      await this.seleccionarArticulo(art, tipo);
     },
 
     confirmarConteo() {
@@ -610,8 +628,12 @@ function conteoInvFisico() {
         this.mensajeError = problema;
         return;
       }
-      var qty = String(Number(raw));
-      this.cantidadInput = qty;
+      if (!Number.isFinite(this.factorConteo) || this.factorConteo <= 0) {
+        this.mensajeError = 'La presentación no tiene equivalencia válida.';
+        return;
+      }
+      var qty = String(this.cantidadUnidadesBase);
+      this.cantidadInput = String(Number(raw));
       if (this.contadosLocal.has(this.articuloSel.id_articulo)) {
         this.confirmMensaje = 'Ya contaste este artículo (' + (this.cantidadPrevia || '—')
           + '). ¿Reemplazar la cantidad por ' + qty + '?';
@@ -628,7 +650,7 @@ function conteoInvFisico() {
       var qty = this._pendingConteo && this._pendingConteo.cantidad;
       this._pendingConteo = null;
       if (!this.articuloSel || qty == null) return;
-      if (this.validarCantidad(qty)) return;
+      if (!Number.isFinite(Number(qty)) || Number(qty) < 0) return;
       var eraCorreccion = this.contadosLocal.has(this.articuloSel.id_articulo);
 
       var evento = {
@@ -659,6 +681,7 @@ function conteoInvFisico() {
         this.mensajeError = '';
         this.articuloSel = null;
         this.cantidadInput = '';
+        this.tipoPresentacion = 'Unidad';
         this.cantidadPrevia = '';
         if (this.online) await this.sincronizar();
         else this.bannerSync = this.pendientesSync + ' pendientes de sync';

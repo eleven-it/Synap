@@ -75,6 +75,7 @@ APPS_MENU = [
                     {"label": _("Inventario"), "url": "stock:inventario", "icon": "inventory_2", "permission": "stock.consultas", "menu_item_id": "stock_mov_inventario"},
                     {"label": _("Inventario físico (campañas)"), "url": "stock:inventario_fisico_list", "icon": "fact_check", "permission": "stock.inventario_fisico.gestionar", "menu_item_id": "stock_inv_fisico_campanas"},
                     {"label": _("Conteo inventario físico"), "url": "stock:conteo_mis", "icon": "qr_code_scanner", "permission": "stock.inventario_fisico.contar", "menu_item_id": "stock_inv_fisico_conteo"},
+                    {"label": _("Códigos y fotos de artículos"), "url": "stock:articulo_actualizacion", "icon": "photo_camera", "permission": "stock.articulos.actualizar", "menu_item_id": "stock_articulos_codigos_fotos"},
                     {"label": _("Armado de cajas"), "url": "stock:prep_cajas", "icon": "inventory_2", "permission": "stock.preparacion_cajas", "menu_item_id": "stock_prep_cajas"},
                 ]
             },

@@ -1,11 +1,15 @@
 {% extends "base_app.html" %}
+{% load static %}
 {% block title %}Nuevo pedido interno | Synap{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
 {% csrf_token %}
-<main class="mx-auto max-w-5xl px-4 py-6 text-slate-900 dark:text-slate-100">
-  <div class="mb-5"><a href="{% url 'stock:pedido_interno_lista' %}" class="text-sm text-blue-700 underline dark:text-blue-300">← Pedidos internos</a><h1 class="mt-2 text-2xl font-bold">Nuevo pedido interno</h1></div>
-  <form id="pedido-form" class="space-y-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800" novalidate>
-    <div class="grid gap-4 sm:grid-cols-2">
+<main class="sw-page text-slate-900 dark:text-slate-100">
+  <header class="sw-hero"><h1>Nuevo pedido interno</h1><a href="{% url 'stock:pedido_interno_lista' %}" class="text-sm font-semibold text-sky-200 underline">← Pedidos internos</a></header>
+  <form id="pedido-form" class="space-y-3" novalidate>
+    <section class="sw-context">
+      <div class="sw-section-head"><span>Cabecera del pedido</span></div>
+    <div class="grid gap-2 sm:grid-cols-2">
       <label class="block text-sm font-semibold">Tipo
         <select id="pedido-tipo" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"><option value="A deposito">A depósito</option><option value="A compras">A compras</option></select>
       </label>
@@ -20,28 +24,55 @@
       </label>
     </div>
     <label class="block text-sm font-semibold">Detalle
-      <textarea id="pedido-detalle" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="Observaciones"></textarea>
+      <textarea id="pedido-detalle" rows="1" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="Observaciones"></textarea>
     </label>
-    <section aria-labelledby="articulos-titulo" class="border-t border-slate-200 pt-4 dark:border-slate-700">
-      <h2 id="articulos-titulo" class="mb-2 text-lg font-bold">Artículos solicitados</h2>
-      <div class="relative"><label for="articulo-busqueda" class="text-sm">Buscar por código, nombre o código de barras</label><input id="articulo-busqueda" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Escaneá el código con Enter para agregarlo. Cada lectura suma la cantidad y presentación indicadas.</p><div id="articulo-resultados" class="absolute z-20 mt-1 hidden max-h-64 w-full overflow-y-auto rounded-lg border border-slate-300 bg-white shadow-lg dark:border-slate-600 dark:bg-slate-900"></div></div>
+    </section>
+    <section aria-labelledby="articulos-titulo" class="sw-articles p-3">
+      <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="articulos-titulo" class="sw-section-title">Artículos solicitados</h2><div class="flex flex-wrap items-center gap-2"><button id="pedido-revisar-seleccion" type="button" class="hidden rounded-lg border border-purple-400 px-3 py-1.5 text-xs font-semibold text-purple-700 dark:text-purple-200">Revisar seleccionados (0)</button><div class="inline-flex rounded-lg border border-slate-300 p-0.5 text-xs dark:border-slate-600" role="group" aria-label="Vista de búsqueda"><button id="pedido-vista-lista" type="button" aria-pressed="true" class="rounded-md bg-purple-600 px-3 py-1.5 text-white">Lista</button><button id="pedido-vista-galeria" type="button" aria-pressed="false" class="rounded-md px-3 py-1.5">Galería</button></div></div></div>
+      <div class="sw-search relative"><label for="articulo-busqueda" class="text-sm font-semibold">Buscar por código, nombre o código de barras</label><input id="articulo-busqueda" autocomplete="off" role="combobox" aria-controls="articulo-resultados" aria-expanded="false" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="EAN, código de sistema, manual o nombre"><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Escaneá el código con Enter para agregarlo. Cada lectura suma la cantidad y presentación indicadas.</p><div id="articulo-resultados" role="listbox" class="absolute left-0 z-20 mt-1 hidden max-h-72 w-full overflow-y-auto rounded-lg border border-slate-300 bg-white shadow-lg dark:border-slate-600 dark:bg-slate-900"></div></div>
       <div class="mt-3 grid gap-3 sm:grid-cols-[1fr_130px_160px_auto] sm:items-end"><div id="articulo-elegido" class="min-h-10 rounded-lg bg-slate-100 p-2 text-sm dark:bg-slate-900">Ningún artículo elegido</div><label class="text-sm">Cantidad<input id="articulo-cantidad" type="number" min="0.000001" step="any" value="1" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"></label><label class="text-sm">Presentación<select id="articulo-unidad" class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"><option>Unidad</option><option>Display</option><option>Bulto</option></select></label><button id="articulo-agregar" type="button" class="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Agregar</button></div>
       <p id="articulo-equivalencia" class="mt-2 text-sm text-slate-600 dark:text-slate-300" aria-live="polite"></p>
       <div id="pedido-renglones" class="mt-4 space-y-2" aria-live="polite"></div>
     </section>
     <div id="pedido-error" role="alert" class="hidden rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"></div>
-    <div class="flex flex-wrap gap-2"><button id="pedido-guardar" type="submit" class="rounded-lg bg-green-700 px-5 py-2 font-semibold text-white disabled:opacity-50">Generar PEDI</button><a href="{% url 'stock:pedido_interno_lista' %}" class="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-600">Cancelar</a></div>
+    <div class="sw-actionbar"><a href="{% url 'stock:pedido_interno_lista' %}" class="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-600">Cancelar</a><button id="pedido-guardar" type="submit" class="rounded-lg bg-green-700 px-5 py-2 font-semibold text-white disabled:opacity-50">Generar PEDI</button></div>
   </form>
   <div id="pedido-exito" role="status" class="mt-5 hidden rounded-xl border border-green-600 bg-green-50 p-4 dark:bg-green-950"></div>
 </main>
+<dialog id="pedido-seleccion-dialog" aria-labelledby="pedido-seleccion-titulo" class="w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+  <div class="flex max-h-[85vh] flex-col">
+    <header class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700"><h2 id="pedido-seleccion-titulo" class="text-lg font-bold">Artículos seleccionados</h2><button id="pedido-seleccion-cerrar" type="button" class="rounded-lg border border-slate-300 px-3 py-1.5 dark:border-slate-600">Cerrar</button></header>
+    <div id="pedido-seleccion-lista" class="min-h-0 flex-1 space-y-2 overflow-y-auto p-4"></div>
+    <p id="pedido-seleccion-error" role="alert" class="hidden px-4 text-sm text-red-700 dark:text-red-300"></p>
+    <footer class="border-t border-slate-200 p-4 dark:border-slate-700"><button id="pedido-seleccion-agregar" type="button" class="w-full rounded-lg bg-purple-700 px-4 py-3 font-semibold text-white">Agregar seleccionados</button></footer>
+  </div>
+</dialog>
 <script>
 (() => {
   const byId = id => document.getElementById(id);
   const filas = [];
+  const seleccionados = new Map();
   let elegido = null;
   let consulta = 0;
   let busquedaTimer = null;
   let lecturasPendientes = Promise.resolve();
+  let vistaBusqueda = 'lista';
+  const actualizarVista = vista => {
+    vistaBusqueda = vista;
+    const galeria = vista === 'galeria';
+    for (const [id, activo] of [['pedido-vista-lista', !galeria], ['pedido-vista-galeria', galeria]]) {
+      const boton = byId(id);
+      boton.setAttribute('aria-pressed', String(activo));
+      boton.classList.toggle('bg-purple-600', activo);
+      boton.classList.toggle('text-white', activo);
+    }
+    const resultados = byId('articulo-resultados');
+    resultados.classList.toggle('grid', galeria);
+    resultados.classList.toggle('sm:grid-cols-2', galeria);
+    if (byId('articulo-busqueda').value.trim().length >= 2) byId('articulo-busqueda').dispatchEvent(new Event('input'));
+  };
+  byId('pedido-vista-lista').addEventListener('click', () => actualizarVista('lista'));
+  byId('pedido-vista-galeria').addEventListener('click', () => actualizarVista('galeria'));
   const numero = valor => new Intl.NumberFormat('es-AR', { maximumFractionDigits: 3 }).format(valor);
   const nombrePresentacion = (unidad, cantidad) => unidad === 'Display'
     ? (cantidad === 1 ? 'display' : 'displays')
@@ -77,6 +108,71 @@
   byId('articulo-cantidad').addEventListener('input', actualizarEquivalencia);
   byId('articulo-unidad').addEventListener('change', actualizarEquivalencia);
   const error = mensaje => { const el = byId('pedido-error'); el.textContent = mensaje; el.classList.remove('hidden'); };
+  const actualizarSeleccion = () => {
+    const revisar = byId('pedido-revisar-seleccion');
+    revisar.textContent = `Revisar seleccionados (${seleccionados.size})`;
+    revisar.classList.toggle('hidden', !seleccionados.size);
+    byId('articulo-resultados').querySelectorAll('[data-id-art] input[type=checkbox]').forEach(casilla => {
+      casilla.checked = seleccionados.has(casilla.closest('[data-id-art]').dataset.idArt);
+    });
+  };
+  const mostrarErrorSeleccion = mensaje => {
+    const salida = byId('pedido-seleccion-error');
+    salida.textContent = mensaje;
+    salida.classList.toggle('hidden', !mensaje);
+  };
+  const dibujarSeleccion = () => {
+    const lista = byId('pedido-seleccion-lista'); lista.replaceChildren();
+    for (const [id, item] of seleccionados) {
+      const card = document.createElement('div');
+      card.className = 'rounded-lg border border-slate-200 p-3 dark:border-slate-700';
+      const nombre = document.createElement('strong'); nombre.className = 'block text-sm'; nombre.textContent = item.articulo.Descripcion || 'Artículo';
+      const codigos = document.createElement('small'); codigos.className = 'block text-slate-500 dark:text-slate-300';
+      codigos.textContent = `IDArt: ${id} · Manual: ${item.articulo.id_manual || '—'}`;
+      const controles = document.createElement('div'); controles.className = 'mt-2 flex flex-wrap items-end gap-2';
+      const cantidadLabel = document.createElement('label'); cantidadLabel.className = 'text-xs'; cantidadLabel.textContent = 'Cantidad';
+      const cantidad = document.createElement('input'); cantidad.type = 'number'; cantidad.min = '0.000001'; cantidad.step = 'any'; cantidad.value = item.cantidad;
+      cantidad.className = 'mt-1 block w-28 rounded-lg border border-slate-300 bg-white p-2 text-right text-sm dark:border-slate-600 dark:bg-slate-800';
+      cantidad.addEventListener('input', () => { item.cantidad = cantidad.value; mostrarErrorSeleccion(''); }); cantidadLabel.appendChild(cantidad);
+      const unidadLabel = document.createElement('label'); unidadLabel.className = 'text-xs'; unidadLabel.textContent = 'Presentación';
+      const unidad = document.createElement('select'); unidad.className = 'mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-600 dark:bg-slate-800';
+      for (const valor of ['Unidad', 'Display', 'Bulto']) { const option = document.createElement('option'); option.value = valor; option.textContent = valor; unidad.appendChild(option); }
+      unidad.value = item.tipo_unidad; unidad.addEventListener('change', () => { item.tipo_unidad = unidad.value; mostrarErrorSeleccion(''); }); unidadLabel.appendChild(unidad);
+      const quitar = document.createElement('button'); quitar.type = 'button'; quitar.className = 'ml-auto rounded-lg border border-red-300 px-3 py-2 text-xs text-red-700 dark:text-red-300'; quitar.textContent = 'Quitar';
+      quitar.addEventListener('click', () => { seleccionados.delete(id); actualizarSeleccion(); dibujarSeleccion(); if (!seleccionados.size) byId('pedido-seleccion-dialog').close(); });
+      controles.append(cantidadLabel, unidadLabel, quitar); card.append(nombre, codigos, controles); lista.appendChild(card);
+    }
+  };
+  byId('pedido-revisar-seleccion').addEventListener('click', async () => {
+    mostrarErrorSeleccion('');
+    try {
+      for (const item of seleccionados.values()) {
+        if (item.articulo.presentacion) continue;
+        const respuesta = await fetch('{% url "stock:api_pedido_interno_presentacion" %}?id_articulo=' + encodeURIComponent(item.articulo.IDArt));
+        if (!respuesta.ok) throw new Error();
+        item.articulo.presentacion = (await respuesta.json()).presentacion;
+      }
+      dibujarSeleccion(); byId('pedido-seleccion-dialog').showModal();
+    } catch (_) { error('No se pudieron consultar las presentaciones de los artículos seleccionados.'); }
+  });
+  byId('pedido-seleccion-cerrar').addEventListener('click', () => byId('pedido-seleccion-dialog').close());
+  byId('pedido-seleccion-agregar').addEventListener('click', () => {
+    const siguientes = filas.map(fila => ({...fila}));
+    for (const item of seleccionados.values()) {
+      const cantidad = Number(item.cantidad);
+      const unidadesPorPack = factor(item.articulo, item.tipo_unidad);
+      if (!Number.isFinite(cantidad) || cantidad <= 0) { mostrarErrorSeleccion('Ingresá una cantidad mayor a cero para cada artículo.'); return; }
+      if (!(unidadesPorPack > 0)) { mostrarErrorSeleccion(`${item.articulo.Descripcion} no admite ${item.tipo_unidad.toLowerCase()}.`); return; }
+      const existente = siguientes.find(fila => fila.id_articulo === item.articulo.IDArt && fila.tipo_unidad === item.tipo_unidad);
+      if (existente) existente.cantidad += cantidad;
+      else siguientes.push({id_articulo: item.articulo.IDArt, descripcion: item.articulo.Descripcion, cantidad, tipo_unidad: item.tipo_unidad, factor: unidadesPorPack, detalle_pack: detallePack(item.articulo)});
+      if (siguientes.length > 200) { mostrarErrorSeleccion('El pedido admite hasta 200 renglones.'); return; }
+    }
+    filas.splice(0, filas.length, ...siguientes); seleccionados.clear(); elegido = null;
+    byId('articulo-elegido').textContent = 'Ningún artículo elegido';
+    byId('pedido-seleccion-dialog').close(); actualizarSeleccion(); dibujar();
+    byId('pedido-error').classList.add('hidden');
+  });
   byId('pedido-tipo').addEventListener('change', () => {
     byId('pedido-destino-wrap').classList.toggle('hidden', byId('pedido-tipo').value === 'A compras');
   });
@@ -90,13 +186,38 @@
     if (texto.length < 2) return;
     busquedaTimer = setTimeout(async () => {
       try {
-        const resp = await fetch('{% url "stock:api_ingreso_articulos" %}?detalle=1&q=' + encodeURIComponent(texto));
+        const resp = await fetch('{% url "stock:api_ingreso_articulos" %}?detalle=1&fotos=' + (vistaBusqueda === 'galeria' ? '1' : '0') + '&q=' + encodeURIComponent(texto));
         const datos = await resp.json();
         if (pedido !== consulta || !resp.ok) return;
         for (const articulo of datos.articulos || []) {
           const boton = document.createElement('button'); boton.type = 'button';
-          boton.className = 'block w-full border-b border-slate-200 p-2 text-left text-sm hover:bg-blue-50 dark:border-slate-700 dark:hover:bg-slate-800';
-          boton.textContent = (articulo.id_manual || articulo.CodigoArticulo || articulo.IDArt) + ' · ' + articulo.Descripcion;
+          boton.className = 'sw-gallery-item w-full border-b border-slate-200 p-2 text-left text-sm hover:bg-blue-50 dark:border-slate-700 dark:hover:bg-slate-800';
+          const nombre = articulo.Descripcion || 'Artículo';
+          boton.setAttribute('role', 'option');
+          if (vistaBusqueda === 'galeria') {
+            const foto = document.createElement('span'); foto.className = 'sw-gallery-photo float-left mr-3';
+            if (articulo.foto_url) {
+              const img = document.createElement('img'); img.src = articulo.foto_url; img.alt = articulo.Descripcion || 'Artículo'; img.loading = 'lazy';
+              img.onerror = () => { foto.replaceChildren('Sin foto'); };
+              foto.appendChild(img);
+            } else foto.textContent = 'Sin foto';
+            boton.appendChild(foto);
+          }
+          const textoResultado = document.createElement('span'); textoResultado.textContent = nombre;
+          const codigos = document.createElement('small'); codigos.className = 'block text-slate-500 dark:text-slate-300';
+          codigos.textContent = 'IDArt: ' + (articulo.IDArt || '—') + ' · Manual: ' + (articulo.id_manual || '—') + ' · EAN: ' + (articulo.NroCodBarraF || articulo.NroCodBarra || '—');
+          boton.append(textoResultado, codigos);
+          const filaResultado = document.createElement('div'); filaResultado.dataset.idArt = String(articulo.IDArt);
+          filaResultado.className = 'flex items-center gap-2 border-b border-slate-200 dark:border-slate-700';
+          const casilla = document.createElement('input'); casilla.type = 'checkbox'; casilla.checked = seleccionados.has(String(articulo.IDArt));
+          casilla.className = 'ml-3 h-4 w-4 shrink-0'; casilla.setAttribute('aria-label', 'Seleccionar ' + nombre);
+          casilla.addEventListener('change', () => {
+            const id = String(articulo.IDArt);
+            if (casilla.checked) seleccionados.set(id, {articulo, cantidad: 1, tipo_unidad: 'Unidad'});
+            else seleccionados.delete(id);
+            actualizarSeleccion();
+          });
+          boton.classList.add('min-w-0', 'flex-1');
           boton.addEventListener('click', async () => {
             const seleccion = ++consulta;
             byId('articulo-busqueda').value = ''; contenedor.classList.add('hidden');
@@ -107,13 +228,14 @@
               const detalle = await respuesta.json();
               if (seleccion !== consulta) return;
               articulo.presentacion = detalle.presentacion;
-              elegido = articulo; byId('articulo-elegido').textContent = boton.textContent;
+              elegido = articulo; byId('articulo-elegido').textContent = nombre;
               actualizarEquivalencia();
             } catch (_) { if (seleccion === consulta) error('No se pudo consultar la presentación del artículo.'); }
           });
-          contenedor.appendChild(boton);
+          filaResultado.append(casilla, boton); contenedor.appendChild(filaResultado);
         }
         contenedor.classList.toggle('hidden', !contenedor.childElementCount);
+        byId('articulo-busqueda').setAttribute('aria-expanded', String(Boolean(contenedor.childElementCount)));
       } catch (_) { if (pedido === consulta) error('No se pudo buscar artículos.'); }
     }, 180);
   });
@@ -142,6 +264,7 @@
       filas.push({ id_articulo: articulo.IDArt, descripcion: articulo.Descripcion, cantidad, tipo_unidad: unidad,
         factor: unidadesPorPack, detalle_pack: detallePack(articulo) });
     }
+    seleccionados.delete(String(articulo.IDArt)); actualizarSeleccion();
     elegido = null; byId('articulo-elegido').textContent = 'Ningún artículo elegido';
     if (!conservarLectura) { byId('articulo-cantidad').value = 1; byId('articulo-unidad').value = 'Unidad'; }
     actualizarEquivalencia(); dibujar();

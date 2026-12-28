@@ -1,42 +1,44 @@
 {% extends "base_app.html" %}
+{% load static %}
 {% block title %}Lecturas de entrada | Synap{% endblock %}
 {% block content %}
-<main class="max-w-5xl mx-auto p-3">
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
+<main class="sw-page">
   <a href="{% url 'compras:control_entrada_lista' %}">← Órdenes de compra</a>
   {% if error %}<p role="alert" class="p-3 bg-red-100 text-red-800">{{ error }}</p>{% endif %}
   {% for aviso in messages %}<p role="status" class="my-2 p-3 rounded bg-blue-50">{{ aviso }}</p>{% endfor %}
   {% if control %}
-  <h1 class="text-2xl font-bold mt-3">OC {{ control.NroComprobante }}</h1>
-  <p>{{ control.proveedor }} · Control #{{ control.id }} · {{ control.estado }}</p>
+  <header class="sw-hero mt-3"><div><h1>Control de entrada · OC {{ control.NroComprobante }}</h1><p class="text-sm">{{ control.proveedor }} · Control #{{ control.id }} · {{ control.estado }}</p></div></header>
   <p class="text-sm mb-4">Cada lectura queda registrada con usuario y hora. El stock se actualiza al confirmar el remito.</p>
   {% if control.estado == 'Confirmado' %}
   <p class="p-3 rounded bg-green-100 text-green-900">Control {{ control.resultado }}. Remito #{{ control.codigo_remito }} confirmado por usuario {{ control.id_usuario_confirma }}.</p>
   {% else %}
-  <form id="lectura" method="post" class="sticky top-0 z-10 bg-white p-3 border rounded shadow flex flex-wrap gap-2">
+  <form id="lectura" method="post" class="sw-context sticky top-0 z-10 flex flex-wrap gap-2">
     {% csrf_token %}
     <input type="hidden" name="accion" value="leer">
     <label class="flex-1 min-w-48">Código de barras o interno
-      <input id="codigo" name="codigo" autofocus autocomplete="off" required
-             class="w-full border rounded p-3 text-lg" placeholder="Escaneá o escribí el código">
+      <input id="codigo" name="codigo" autofocus autocomplete="off" required role="combobox" aria-controls="control-sugerencias" aria-expanded="false"
+             class="w-full border rounded bg-white p-3 text-lg dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="EAN, código interno o nombre">
     </label>
     <label class="w-24">Cantidad
       <input name="cantidad" type="number" min="0.0001" step="any" value="1"
-             class="w-full border rounded p-3 text-lg text-right">
+             class="w-full border rounded bg-white p-3 text-lg text-right dark:border-slate-600 dark:bg-slate-900 dark:text-white">
     </label>
     <label class="flex-1 min-w-32">Lote
-      <input name="cod_lote" class="w-full border rounded p-3" placeholder="Si el artículo usa lote">
+      <input name="cod_lote" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="Si el artículo usa lote">
     </label>
     <label class="flex-1 min-w-36">Vencimiento lote
-      <input name="vto_lote" type="date" class="w-full border rounded p-3">
+      <input name="vto_lote" type="date" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
     </label>
     <label class="flex-1 min-w-32">Número de serie
-      <input name="nro_serie" class="w-full border rounded p-3" placeholder="Una serie por unidad">
+      <input name="nro_serie" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="Una serie por unidad">
     </label>
     <label class="flex-1 min-w-36">Vencimiento serie
-      <input name="vto_serie" type="date" class="w-full border rounded p-3">
+      <input name="vto_serie" type="date" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
     </label>
     <button class="self-end rounded bg-blue-700 text-white px-5 py-3">Sumar</button>
   </form>
+  <div id="control-sugerencias" role="listbox" class="mb-2 hidden max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white dark:border-slate-600 dark:bg-slate-800"></div>
   <button id="abrir-camara" type="button" class="my-2 rounded border px-4 py-2">Escanear con cámara</button>
   <div id="visor-camara" class="hidden rounded border p-2">
     <video id="video-camara" autoplay playsinline class="w-full max-h-72"></video>
@@ -44,12 +46,15 @@
   </div>
   <p id="mensaje" role="status" aria-live="polite" class="my-3"></p>
   {% endif %}
-  <div class="overflow-x-auto">
-    <table class="w-full bg-white text-sm">
+  <section class="sw-articles p-3">
+    <div class="flex items-center justify-between gap-2"><h2 class="sw-section-title">Artículos de la OC</h2><div role="group" aria-label="Vista de artículos" class="inline-flex rounded-lg border border-slate-300 p-0.5 text-xs dark:border-slate-600"><button id="control-lista" type="button" aria-pressed="true" class="rounded-md bg-purple-600 px-3 py-1.5 text-white">Lista</button><button id="control-galeria" type="button" aria-pressed="false" class="rounded-md px-3 py-1.5">Galería</button></div></div>
+    <div id="control-galeria-panel" class="mb-3 hidden grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">{% for l in lineas %}<button type="button" class="sw-gallery-item flex items-center gap-3 rounded-lg border border-slate-200 p-2 text-left dark:border-slate-600" data-codigo="{{ l.NroCodBarraF|default:l.NroCodBarra|default:l.id_manual|default:l.IDArt }}" data-busqueda="{{ l.NombreArticulo|lower }} {{ l.IDArt }} {{ l.id_manual|lower }} {{ l.NroCodBarraF }} {{ l.NroCodBarra }}"><span class="sw-gallery-photo">{% if l.foto_url %}<img src="{{ l.foto_url }}" alt="{{ l.NombreArticulo }}" loading="lazy">{% else %}<span class="text-xs text-slate-500 dark:text-slate-300">Sin foto</span>{% endif %}</span><span class="min-w-0"><strong class="block text-sm">{{ l.NombreArticulo }}</strong><small class="block text-slate-500 dark:text-slate-300">#{{ l.IDArt }} · {{ l.id_manual }}</small><small class="block text-slate-500 dark:text-slate-300">Pendiente {{ l.pendiente }} · Leído {{ l.leido }}</small></span></button>{% endfor %}</div>
+  <div id="control-tabla" class="overflow-x-auto">
+    <table class="w-full bg-white text-sm dark:bg-slate-800">
       <thead><tr class="border-b"><th class="p-2 text-left">Artículo</th><th class="p-2 text-right">Pendiente</th><th class="p-2 text-right">Leído</th><th class="p-2 text-right">Faltante</th></tr></thead>
       <tbody>
       {% for l in lineas %}
-      <tr class="border-b">
+      <tr class="border-b dark:border-slate-700" data-control-linea data-busqueda="{{ l.NombreArticulo|lower }} {{ l.IDArt }} {{ l.id_manual|lower }} {{ l.NroCodBarraF }} {{ l.NroCodBarra }}" data-exacto="{{ l.IDArt }}|{{ l.id_manual }}|{{ l.NroCodBarraF }}|{{ l.NroCodBarra }}|{{ l.nro_cod_barra_display }}|{{ l.nro_cod_barra_bulto }}" data-codigo="{{ l.NroCodBarraF|default:l.NroCodBarra|default:l.id_manual|default:l.IDArt }}">
         <td class="p-2"><strong>{{ l.NombreArticulo }}</strong><br><small>#{{ l.IDArt }} · {{ l.id_manual }} · {{ l.NroCodBarraF }}{% if l.lote == 'Si' %} · Requiere lote{% endif %}{% if l.serie == 'Si' %} · Requiere serie{% endif %}</small></td>
         <td class="p-2 text-right">{{ l.pendiente }}</td>
         <td class="p-2 text-right">{{ l.leido }}</td>
@@ -59,8 +64,61 @@
       </tbody>
     </table>
   </div>
+  </section>
+  <script>
+  (() => {
+    const gallery = document.getElementById('control-galeria-panel');
+    const table = document.getElementById('control-tabla');
+    const code = document.getElementById('codigo');
+    const suggestions = document.getElementById('control-sugerencias');
+    const rows = [...table.querySelectorAll('[data-control-linea]')];
+    for (const [vista, mostrar] of [['lista', false], ['galeria', true]]) {
+      document.getElementById('control-' + vista).addEventListener('click', () => {
+        gallery.classList.toggle('hidden', !mostrar); gallery.classList.toggle('grid', mostrar);
+        table.classList.toggle('hidden', mostrar);
+        for (const modo of ['lista', 'galeria']) {
+          const boton = document.getElementById('control-' + modo);
+          const activo = modo === vista;
+          boton.setAttribute('aria-pressed', String(activo));
+          boton.classList.toggle('bg-purple-600', activo); boton.classList.toggle('text-white', activo);
+        }
+      });
+    }
+    const elegir = valor => {
+      if (!code) return;
+      code.value = valor;
+      suggestions.classList.add('hidden');
+      code.setAttribute('aria-expanded', 'false');
+      document.querySelector('#lectura [name=cantidad]')?.focus();
+    };
+    gallery.querySelectorAll('[data-codigo]').forEach(card => card.addEventListener('click', () => elegir(card.dataset.codigo)));
+    if (!code) return;
+    code.addEventListener('input', () => {
+      const q = code.value.trim().toLowerCase(); suggestions.replaceChildren();
+      if (q.length < 2) { suggestions.classList.add('hidden'); code.setAttribute('aria-expanded', 'false'); return; }
+      for (const row of rows.filter(r => r.dataset.busqueda.includes(q)).slice(0, 10)) {
+        const button = document.createElement('button'); button.type = 'button';
+        button.className = 'block w-full border-b border-slate-200 p-2 text-left text-sm hover:bg-purple-50 dark:border-slate-600 dark:hover:bg-slate-700';
+        button.textContent = row.querySelector('strong')?.textContent + ' · ' + row.dataset.codigo;
+        button.addEventListener('click', () => elegir(row.dataset.codigo));
+        suggestions.appendChild(button);
+      }
+      suggestions.classList.toggle('hidden', !suggestions.childElementCount);
+      code.setAttribute('aria-expanded', String(Boolean(suggestions.childElementCount)));
+    });
+    code.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
+      const q = code.value.trim().toLowerCase();
+      const exacto = rows.some(r => r.dataset.exacto.toLowerCase().split('|').includes(q));
+      if (!exacto && suggestions.childElementCount) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        suggestions.firstElementChild.click();
+      }
+    }, true);
+  })();
+  </script>
   {% if control.estado == 'En proceso' and puede_confirmar %}
-  <form method="post" action="{% url 'compras:control_entrada_confirmar' control.id %}" class="mt-5 p-4 border rounded bg-white space-y-3">
+  <form method="post" action="{% url 'compras:control_entrada_confirmar' control.id %}" class="sw-context mt-5 space-y-3">
     {% csrf_token %}
     <h2 class="font-bold">Confirmar remito y actualizar stock</h2>
     <p class="text-sm">Podés cerrar una recepción parcial. Las unidades que faltan seguirán pendientes en la OC.</p>

@@ -1,8 +1,9 @@
 {% extends "base_app.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block title %}Remito de Compra | Synap{% endblock %}
 {% block content %}
-<div class="max-w-6xl mx-auto" data-csrf="{{ csrf_token }}" x-data="{
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
+<div class="sw-page" data-csrf="{{ csrf_token }}" x-data="{
   tabActivo: 'datos',
   tipoComp: '{{ form.initial.tipo_comp|default:form.tipo_comp.value|default:"ord_compra" }}',
   depositoMode: '{{ form.initial.deposito_seleccion|default:form.deposito_seleccion.value|default:"defecto_usuario" }}',
@@ -74,57 +75,39 @@
     return isNaN(n) ? '0,00' : n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 }" x-init="csrfToken = $el.getAttribute('data-csrf') || ''">
-  <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
-    <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">Remito de Compra</h1>
-    <a href="{% url 'compras:control_entrada_lista' %}" class="rounded border border-blue-600 px-4 py-2 text-blue-700">Controlar entrada de OC</a>
-  </div>
-  <!-- Tabs -->
-  <div class="mb-6 border-b border-gray-200 dark:border-gray-700" role="tablist">
-    <div class="flex gap-1">
-      <button type="button" role="tab" :aria-selected="tabActivo === 'datos'" aria-controls="panel-datos" id="tab-datos"
-        @click="tabActivo = 'datos'"
-        :class="tabActivo === 'datos' ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 border-b-2 -mb-px' : 'border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'"
-        class="px-4 py-2 font-medium text-sm transition border-b-2">
-        Datos del comprobante
-      </button>
-      <button type="button" role="tab" :aria-selected="tabActivo === 'articulos'" aria-controls="panel-articulos" id="tab-articulos"
-        @click="tabActivo = 'articulos'"
-        :class="tabActivo === 'articulos' ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 border-b-2 -mb-px' : 'border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'"
-        class="px-4 py-2 font-medium text-sm transition border-b-2">
-        Artículos
-      </button>
-    </div>
-  </div>
+  <header class="sw-hero"><h1>Remito de compra</h1><a href="{% url 'compras:control_entrada_lista' %}" class="text-sm font-semibold text-sky-200 underline">Controlar entrada de OC</a></header>
 
   <!-- Form principal: solo cabecera y pie (Panel 1) -->
   <form id="form-remito" method="post" action="{% url 'compras:remito_compra_form' %}">
     {% csrf_token %}
     <!-- Panel: Datos del comprobante -->
-    <div x-show="tabActivo === 'datos'" role="tabpanel" id="panel-datos" aria-labelledby="tab-datos" class="mb-6">
-      <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
-        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">Encabezado de Comprobante</h2>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label for="id_fecha" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fecha Comprobante</label>
+    <div id="panel-datos" class="mb-3">
+      <section class="sw-context">
+        <div class="sw-section-head"><span>Cabecera del remito</span></div>
+        <div class="grid grid-cols-1 lg:grid-cols-2">
+          <div class="sw-field-row">
+            <label for="id_fecha" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fecha remito</label>
             {{ form.fecha }}
           </div>
-          <div>
+          <div class="sw-field-row">
             <label for="id_fecha_registro" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fecha Registro</label>
             {{ form.fecha_registro }}
           </div>
-          <div>
-            <label for="id_nro_suc" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Nro. Suc.</label>
-            {{ form.nro_suc }}
+          <div class="sw-remito-number-group">
+            <div class="sw-field-row sw-remito-suc">
+              <label for="id_nro_suc" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Nro. suc.</label>
+              {{ form.nro_suc }}
+            </div>
+            <div class="sw-field-row sw-remito-numero">
+              <label for="id_nro" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Nro. comprobante</label>
+              {{ form.nro }}
+            </div>
           </div>
-          <div>
-            <label for="id_nro" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Nro. Comprobante</label>
-            {{ form.nro }}
-          </div>
-          <div>
+          <div class="sw-field-row">
             <label for="id_tipo_comp" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tipo</label>
             {{ form.tipo_comp }}
           </div>
-          <div class="md:col-span-2 relative" @click.outside="proveedorDropdown = false">
+          <div class="sw-field-row relative" @click.outside="proveedorDropdown = false">
             <label for="input-proveedor" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Proveedor</label>
             <input type="text" id="input-proveedor" x-model="proveedorBusqueda"
               @input.debounce.300ms="fetchProveedores()"
@@ -149,103 +132,101 @@
               </template>
             </div>
           </div>
-          <div>
+          <div class="sw-field-row">
             <label for="id_deposito_seleccion" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Modo depósito</label>
             {{ form.deposito_seleccion }}
           </div>
-          <div x-show="depositoMode === 'seleccionado'" x-cloak>
+          <div class="sw-field-row" x-show="depositoMode === 'seleccionado'" x-cloak>
             <label for="id_id_deposito" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Depósito</label>
             {{ form.id_deposito }}
           </div>
-          <div class="md:col-span-4">
+          <div class="sw-field-row lg:col-span-2">
             <label for="id_detalle" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Detalle</label>
             {{ form.detalle }}
           </div>
         </div>
       </section>
 
-      <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
-        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">Pie de Comprobante</h2>
-        <div class="flex justify-end gap-4">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Total General:</label>
-          {{ form.importe_total }}
-        </div>
+      <div class="hidden">
+        {{ form.importe_total }}
         {{ form.exento }}{{ form.subtotal1 }}{{ form.subtotal2 }}{{ form.imp_desc1_1 }}{{ form.sub_total_desc1 }}{{ form.sub_total_desc2 }}
         {{ form.iva1 }}{{ form.iva2 }}{{ form.iva3 }}{{ form.alic1 }}{{ form.alic2 }}{{ form.alic3 }}
         {{ form.percep_ib }}{{ form.percep_ib_prov }}{{ form.percep_gan }}{{ form.percep_iva }}{{ form.otros_imp }}{{ form.impuesto_interno }}
         {{ form.id_condcompra }}{{ form.cond_compra }}{{ form.coti_dolar }}{{ form.nro_cai }}{{ form.fecha_cai }}
-      </section>
+      </div>
     </div>
   </form>
 
   <!-- Panel: Artículos (fuera del form principal; sin anidar forms) -->
-  <div x-show="tabActivo === 'articulos'" role="tabpanel" id="panel-articulos" aria-labelledby="tab-articulos" class="mb-6" x-cloak>
-    <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
-      <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">Renglones</h2>
-      <p class="text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2 mb-4">
-        Complete los datos del comprobante en la pestaña anterior. Debe cargar al menos un renglón para poder aceptar.
+  <div id="panel-articulos" class="mb-3">
+    <section class="sw-articles p-3">
+      <h2 class="sw-section-title">Artículos del remito</h2>
+      <p class="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-1.5 mb-2">
+        Completá la cabecera y cargá al menos un renglón antes de aceptar.
       </p>
-      <div class="mb-4 flex flex-wrap gap-2">
+      <div class="mb-2 flex flex-wrap gap-2">
         <button type="button"
                 @click="abrirModalLista(tipoComp === 'factura' ? 'factura' : 'oc')"
                 :class="!codigoProveedor ? 'opacity-50 cursor-not-allowed' : 'hover:bg-indigo-700'"
-                class="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg transition">
+                class="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white font-medium rounded-lg transition">
           <span class="material-icons text-lg">list</span>
           <span x-text="tipoComp === 'factura' ? 'Lista facturas' : 'Lista OC'"></span>
         </button>
         <button type="button"
                 @click="abrirModalLista('importa_rem')"
                 :class="!codigoProveedor ? 'opacity-50 cursor-not-allowed' : 'hover:bg-slate-700'"
-                class="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-600 text-white text-sm font-medium rounded-lg transition">
+                class="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-600 text-white font-medium rounded-lg transition">
           <span class="material-icons text-lg">file_download</span>
           <span>Importar remito</span>
         </button>
       </div>
-      <div class="mb-4 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border border-gray-200 dark:border-gray-600">
-        <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">Añadir renglón</p>
-        <form method="post" action="{% url 'compras:añadir_renglon' %}" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+      <div class="sw-search mb-2">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2"><p class="text-xs font-semibold text-slate-700 dark:text-slate-200">Buscar artículo · EAN, código o nombre (Enter para escanear)</p><div class="flex flex-wrap items-center gap-2"><button id="remito-revisar-seleccion" type="button" class="hidden rounded-lg border border-purple-400 px-3 py-1 text-xs font-semibold text-purple-700 dark:text-purple-200">Revisar seleccionados (0)</button><div role="group" aria-label="Vista de búsqueda" class="inline-flex rounded-lg border border-slate-300 p-0.5 text-xs dark:border-slate-600"><button id="remito-vista-lista" type="button" aria-pressed="true" class="rounded-md bg-purple-600 px-3 py-1 text-white">Lista</button><button id="remito-vista-galeria" type="button" aria-pressed="false" class="rounded-md px-3 py-1">Galería</button></div></div></div>
+        <form method="post" action="{% url 'compras:añadir_renglon' %}" class="sw-add-row">
           {% csrf_token %}
           <input type="hidden" name="deposito_seleccion" :value="depositoMode">
           <input type="hidden" name="id_deposito_global" :value="depositoGlobal">
           {% if form_alta_renglon %}
-          <div>
-            <label for="id_codigo_articulo" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Código artículo</label>
+          {{ form_alta_renglon.id_articulo }}
+          <div class="sw-add-search">
+            <label for="id_codigo_articulo" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Artículo</label>
             {{ form_alta_renglon.codigo_articulo }}
+            <span id="remito-articulo-seleccionado" class="block min-h-3 text-xs text-slate-500 dark:text-slate-300"></span>
             {% if form_alta_renglon.codigo_articulo.errors %}<p class="text-red-600 text-xs mt-1">{{ form_alta_renglon.codigo_articulo.errors.0 }}</p>{% endif %}
           </div>
-          <div>
-            <label for="id_descripcion" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Descripción</label>
-            {{ form_alta_renglon.descripcion }}
-          </div>
+          <div class="hidden">{{ form_alta_renglon.descripcion }}</div>
           <div>
             <label for="id_cantidad" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Cantidad</label>
             {{ form_alta_renglon.cantidad }}
             {% if form_alta_renglon.cantidad.errors %}<p class="text-red-600 text-xs mt-1">{{ form_alta_renglon.cantidad.errors.0 }}</p>{% endif %}
           </div>
+          <div>
+            <label for="id_tipo_unidad" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Presentación</label>
+            {{ form_alta_renglon.tipo_unidad }}
+            {% if form_alta_renglon.tipo_unidad.errors %}<p class="text-red-600 text-xs mt-1">{{ form_alta_renglon.tipo_unidad.errors.0 }}</p>{% endif %}
+          </div>
           <div x-show="depositoMode === 'por_articulo'" x-cloak>
             <label for="id_id_deposito" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Depósito</label>
             {{ form_alta_renglon.id_deposito }}
           </div>
-          <div>
-            <label for="id_precio_costo_u" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Precio x unidad</label>
-            {{ form_alta_renglon.precio_costo_u }}
-            {% if form_alta_renglon.precio_costo_u.errors %}<p class="text-red-600 text-xs mt-1">{{ form_alta_renglon.precio_costo_u.errors.0 }}</p>{% endif %}
-          </div>
-          <div>
+          <div class="sw-add-action">
             <button type="submit" class="w-full px-3 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm">Añadir</button>
           </div>
           {% else %}
-          <div class="md:col-span-2">
-            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Código artículo</label>
-            <input type="text" name="codigo_articulo" required class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2" placeholder="Código">
-          </div>
-          <div class="md:col-span-2">
-            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Descripción</label>
-            <input type="text" name="descripcion" class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2" placeholder="Opcional">
+          <input type="hidden" id="id_id_articulo" name="id_articulo">
+          <div class="sw-add-search">
+            <label for="id_codigo_articulo" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Artículo</label>
+            <input type="text" id="id_codigo_articulo" name="codigo_articulo" required class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2" placeholder="Nombre, EAN o código">
+            <span id="remito-articulo-seleccionado" class="block min-h-3 text-xs text-slate-500 dark:text-slate-300"></span>
+            <input type="hidden" id="id_descripcion" name="descripcion">
           </div>
           <div>
             <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Cantidad</label>
-            <input type="number" name="cantidad" required step="0.0001" min="0" class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2">
+            <input type="number" id="id_cantidad" name="cantidad" required step="0.0001" min="0" class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2">
+          </div>
+          <div>
+            <label for="id_tipo_unidad" class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Presentación</label>
+            <select id="id_tipo_unidad" name="tipo_unidad" class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2"><option value="Unidad">Unidad</option><option value="Display">Display</option><option value="Bulto">Bulto</option></select>
           </div>
           <div x-show="depositoMode === 'por_articulo'" x-cloak>
             <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Depósito</label>
@@ -253,15 +234,13 @@
               {% for d in depositos %}<option value="{{ d.CodDeposito }}">{{ d.NombreDeposito|default:d.CodDeposito }}</option>{% endfor %}
             </select>
           </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Precio x unidad</label>
-            <input type="number" name="precio_costo_u" required step="0.0001" min="0" class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2">
-          </div>
-          <div>
+          <div class="sw-add-action">
             <button type="submit" class="w-full px-3 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm">Añadir</button>
           </div>
           {% endif %}
         </form>
+        <div id="remito-articulos-resultados" role="listbox" class="mt-2 hidden max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-600 dark:bg-slate-800"></div>
+        <p id="remito-busqueda-error" role="alert" class="mt-2 hidden text-sm text-red-700 dark:text-red-300"></p>
       </div>
       {% if renglones %}
       <div class="overflow-x-auto">
@@ -271,9 +250,7 @@
               <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Orden</th>
               <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Código</th>
               <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Descripción</th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Cantidad</th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Precio x U</th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Total</th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">Cantidad (unid.)</th>
               <th class="px-4 py-2"></th>
             </tr>
           </thead>
@@ -284,8 +261,6 @@
               <td class="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">{{ r.CodigoArticulo|default:"" }}</td>
               <td class="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">{{ r.Descripcion|default:"" }}</td>
               <td class="px-4 py-2 text-sm text-right text-gray-900 dark:text-gray-100">{{ r.Cantidad }}</td>
-              <td class="px-4 py-2 text-sm text-right text-gray-900 dark:text-gray-100">{{ r.PrecioCostoxU }}</td>
-              <td class="px-4 py-2 text-sm text-right text-gray-900 dark:text-gray-100">{{ r.PrecioNetoxR }}</td>
               <td class="px-4 py-2">
                 <form method="post" action="{% url 'compras:eliminar_renglon' %}" class="inline" onsubmit="return confirm('¿Desea eliminar el renglón?');">
                   {% csrf_token %}
@@ -306,15 +281,12 @@
   </div>
 
   <!-- Botones Aceptar / Cancelar (siempre visibles, estilo stock) -->
-  <div class="flex flex-wrap gap-4">
+  <div class="sw-actionbar">
+    <a href="{% url 'core:dashboard' %}" class="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-5 py-2.5 text-slate-800 dark:border-slate-600 dark:text-slate-100"><span class="material-icons text-xl">close</span>Cancelar</a>
     <button type="submit" form="form-remito" class="inline-flex items-center gap-2 px-6 py-2.5 bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg transition">
       <span class="material-icons text-xl">save</span>
       <span>Aceptar</span>
     </button>
-    <a href="{% url 'core:dashboard' %}" class="inline-flex items-center gap-2 px-6 py-2.5 bg-gray-200 dark:bg-gray-600 hover:bg-gray-300 dark:hover:bg-gray-500 text-gray-900 dark:text-gray-100 font-medium rounded-lg transition">
-      <span class="material-icons text-xl">close</span>
-      <span>Cancelar</span>
-    </a>
   </div>
 
   <!-- Modal: Lista de comprobantes (OC / Facturas / Importar remito) -->
@@ -401,4 +373,207 @@
     </div>
   </div>
 </div>
+<dialog id="remito-seleccion-dialog" aria-labelledby="remito-seleccion-titulo" class="w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60 dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+  <div class="flex max-h-[85vh] flex-col">
+    <header class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700"><h2 id="remito-seleccion-titulo" class="text-lg font-bold">Artículos seleccionados</h2><button id="remito-seleccion-cerrar" type="button" class="rounded-lg border border-slate-300 px-3 py-1.5 dark:border-slate-600">Cerrar</button></header>
+    <div id="remito-seleccion-lista" class="min-h-0 flex-1 space-y-2 overflow-y-auto p-4"></div>
+    <p id="remito-seleccion-error" role="alert" class="hidden px-4 text-sm text-red-700 dark:text-red-300"></p>
+    <footer class="border-t border-slate-200 p-4 dark:border-slate-700"><p id="remito-seleccion-progreso" role="status" class="mb-2 hidden text-sm"></p><button id="remito-seleccion-agregar" type="button" class="w-full rounded-lg bg-purple-700 px-4 py-3 font-semibold text-white disabled:opacity-50">Agregar seleccionados</button></footer>
+  </div>
+</dialog>
+<script>
+(() => {
+  const input = document.getElementById('id_codigo_articulo') || document.querySelector('#panel-articulos [name=codigo_articulo]');
+  const selectedId = document.getElementById('id_id_articulo') || document.querySelector('#panel-articulos [name=id_articulo]');
+  const description = document.getElementById('id_descripcion') || document.querySelector('#panel-articulos [name=descripcion]');
+  const quantity = document.getElementById('id_cantidad') || document.querySelector('#panel-articulos [name=cantidad]');
+  const selectedLabel = document.getElementById('remito-articulo-seleccionado');
+  const results = document.getElementById('remito-articulos-resultados');
+  const error = document.getElementById('remito-busqueda-error');
+  if (!input || !results) return;
+  const form = input.closest('form');
+  const seleccionados = new Map();
+  const revisar = document.getElementById('remito-revisar-seleccion');
+  const dialogo = document.getElementById('remito-seleccion-dialog');
+  const listaSeleccion = document.getElementById('remito-seleccion-lista');
+  const errorSeleccion = document.getElementById('remito-seleccion-error');
+  const progreso = document.getElementById('remito-seleccion-progreso');
+  const agregarSeleccion = document.getElementById('remito-seleccion-agregar');
+  let gallery = false;
+  let timer = null;
+  let generation = 0;
+  const showError = text => { error.textContent = text; error.classList.toggle('hidden', !text); };
+  form.addEventListener('submit', () => {
+    if (selectedId?.value) seleccionados.delete(String(selectedId.value));
+    if (seleccionados.size) sessionStorage.setItem('remito-seleccion-pendiente', JSON.stringify([...seleccionados]));
+    else sessionStorage.removeItem('remito-seleccion-pendiente');
+  });
+  const showSelectionError = text => { errorSeleccion.textContent = text; errorSeleccion.classList.toggle('hidden', !text); };
+  const updateSelection = () => {
+    revisar.textContent = `Revisar seleccionados (${seleccionados.size})`;
+    revisar.classList.toggle('hidden', !seleccionados.size);
+    results.querySelectorAll('[data-id-art] input[type=checkbox]').forEach(box => {
+      box.checked = seleccionados.has(box.closest('[data-id-art]').dataset.idArt);
+    });
+  };
+  const renderSelection = () => {
+    listaSeleccion.replaceChildren();
+    for (const [id, item] of seleccionados) {
+      const card = document.createElement('div'); card.className = 'rounded-lg border border-slate-200 p-3 dark:border-slate-700';
+      const name = document.createElement('strong'); name.className = 'block text-sm'; name.textContent = item.article.Descripcion || 'Artículo';
+      const codes = document.createElement('small'); codes.className = 'block text-slate-500 dark:text-slate-300'; codes.textContent = `IDArt: ${id} · Manual: ${item.article.id_manual || '—'}`;
+      const controls = document.createElement('div'); controls.className = 'mt-2 flex flex-wrap items-end gap-2';
+      const qtyLabel = document.createElement('label'); qtyLabel.className = 'text-xs'; qtyLabel.textContent = 'Cantidad';
+      const qty = document.createElement('input'); qty.type = 'number'; qty.min = '0.0001'; qty.step = '0.0001'; qty.value = item.cantidad;
+      qty.className = 'mt-1 block w-28 rounded-lg border border-slate-300 bg-white p-2 text-right text-sm dark:border-slate-600 dark:bg-slate-800';
+      qty.addEventListener('input', () => { item.cantidad = qty.value; showSelectionError(''); }); qtyLabel.appendChild(qty);
+      const unitLabel = document.createElement('label'); unitLabel.className = 'text-xs'; unitLabel.textContent = 'Presentación';
+      const unit = document.createElement('select'); unit.className = 'mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-600 dark:bg-slate-800';
+      for (const value of ['Unidad', 'Display', 'Bulto']) { const option = document.createElement('option'); option.value = value; option.textContent = value; unit.appendChild(option); }
+      unit.value = item.tipo_unidad; unit.addEventListener('change', () => { item.tipo_unidad = unit.value; showSelectionError(''); }); unitLabel.appendChild(unit);
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'ml-auto rounded-lg border border-red-300 px-3 py-2 text-xs text-red-700 dark:text-red-300'; remove.textContent = 'Quitar';
+      remove.addEventListener('click', () => { seleccionados.delete(id); updateSelection(); renderSelection(); if (!seleccionados.size) dialogo.close(); });
+      controls.append(qtyLabel, unitLabel, remove); card.append(name, codes, controls); listaSeleccion.appendChild(card);
+    }
+  };
+  revisar.addEventListener('click', () => { showSelectionError(''); renderSelection(); dialogo.showModal(); });
+  document.getElementById('remito-seleccion-cerrar').addEventListener('click', () => dialogo.close());
+  agregarSeleccion.addEventListener('click', async () => {
+    const items = [...seleccionados.values()];
+    if (!items.length) return;
+    for (const item of items) {
+      if (!Number.isFinite(Number(item.cantidad)) || Number(item.cantidad) <= 0) { showSelectionError('Ingresá una cantidad mayor a cero para cada artículo.'); return; }
+    }
+    agregarSeleccion.disabled = true; showSelectionError('');
+    let agregados = 0;
+    for (const [indice, item] of items.entries()) {
+      progreso.textContent = `Agregando ${indice + 1} de ${items.length}: ${item.article.Descripcion}`;
+      progreso.classList.remove('hidden');
+      const datos = new FormData(form);
+      datos.set('id_articulo', String(item.article.IDArt));
+      datos.set('codigo_articulo', String(item.article.IDArt));
+      datos.set('descripcion', item.article.Descripcion || '');
+      datos.set('cantidad', String(item.cantidad));
+      datos.set('tipo_unidad', item.tipo_unidad);
+      try {
+        const respuesta = await fetch(form.action, {method: 'POST', body: datos, credentials: 'same-origin'});
+        if (!respuesta.redirected || !respuesta.ok || new URL(respuesta.url).pathname !== new URL('{% url "compras:remito_compra_form" %}', location.href).pathname) throw new Error();
+        seleccionados.delete(String(item.article.IDArt)); agregados += 1; updateSelection();
+      } catch (_) {
+        const mensaje = `No se pudo agregar ${item.article.Descripcion}. ${agregados} renglón(es) ya se guardaron; los pendientes siguen seleccionados.`;
+        showSelectionError(mensaje); progreso.classList.add('hidden'); agregarSeleccion.disabled = false;
+        if (agregados) {
+          sessionStorage.setItem('remito-seleccion-pendiente', JSON.stringify([...seleccionados]));
+          sessionStorage.setItem('remito-seleccion-error', mensaje);
+          location.reload();
+        }
+        return;
+      }
+    }
+    sessionStorage.removeItem('remito-seleccion-pendiente');
+    dialogo.close(); location.reload();
+  });
+  try {
+    const pendientes = JSON.parse(sessionStorage.getItem('remito-seleccion-pendiente') || '[]');
+    for (const [id, item] of pendientes) if (item?.article?.IDArt) seleccionados.set(id, item);
+    sessionStorage.removeItem('remito-seleccion-pendiente');
+    const mensaje = sessionStorage.getItem('remito-seleccion-error');
+    if (mensaje) { showError(mensaje); sessionStorage.removeItem('remito-seleccion-error'); }
+    updateSelection();
+  } catch (_) { sessionStorage.removeItem('remito-seleccion-pendiente'); }
+  const select = article => {
+    input.value = article.Descripcion || '';
+    if (selectedId) selectedId.value = article.IDArt || '';
+    input.dataset.selectedCode = input.value;
+    if (description) description.value = article.Descripcion || '';
+    if (selectedLabel) selectedLabel.textContent = article.Descripcion || '';
+    results.replaceChildren(); results.classList.add('hidden');
+    showError('');
+    quantity?.focus();
+  };
+  for (const [name, active] of [['lista', false], ['galeria', true]]) {
+    document.getElementById('remito-vista-' + name).addEventListener('click', () => {
+      gallery = active;
+      results.classList.toggle('grid', gallery);
+      results.classList.toggle('sm:grid-cols-2', gallery);
+      for (const mode of ['lista', 'galeria']) {
+        const button = document.getElementById('remito-vista-' + mode);
+        const selected = (mode === 'galeria') === gallery;
+        button.setAttribute('aria-pressed', String(selected));
+        button.classList.toggle('bg-purple-600', selected);
+        button.classList.toggle('text-white', selected);
+      }
+      if (input.value.trim().length >= 2) input.dispatchEvent(new Event('input'));
+    });
+  }
+  input.addEventListener('input', () => {
+    const q = input.value.trim();
+    if (q !== input.dataset.selectedCode) {
+      if (selectedId) selectedId.value = '';
+      if (description) description.value = '';
+      if (selectedLabel) selectedLabel.textContent = '';
+    }
+    const token = ++generation;
+    clearTimeout(timer);
+    results.replaceChildren(); results.classList.add('hidden'); showError('');
+    if (q.length < 2) return;
+    timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({q, modo: 'stock', fotos: gallery ? '1' : '0', limit: '15'});
+        const response = await fetch('{% url "core_api:articulo_search" %}?' + params);
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (token !== generation) return;
+        for (const article of data.results || []) {
+          const button = document.createElement('button'); button.type = 'button';
+          button.className = 'sw-gallery-item w-full border-b border-slate-200 p-2 text-left text-sm hover:bg-purple-50 dark:border-slate-600 dark:hover:bg-slate-700';
+          if (gallery) {
+            const photo = document.createElement('span'); photo.className = 'sw-gallery-photo float-left mr-3';
+            if (article.foto_url) {
+              const img = document.createElement('img'); img.src = article.foto_url;
+              img.alt = article.Descripcion || 'Artículo'; img.loading = 'lazy';
+              img.onerror = () => photo.replaceChildren('Sin foto'); photo.appendChild(img);
+            } else photo.textContent = 'Sin foto';
+            button.appendChild(photo);
+          }
+          const label = document.createElement('span'); label.className = 'block font-semibold';
+          label.textContent = article.Descripcion || 'Artículo';
+          const codes = document.createElement('small'); codes.className = 'block text-slate-500 dark:text-slate-300';
+          codes.textContent = 'IDArt: ' + (article.IDArt || '—') + ' · Manual: ' + (article.id_manual || '—');
+          button.append(label, codes); button.addEventListener('click', () => select(article));
+          const row = document.createElement('div'); row.dataset.idArt = String(article.IDArt);
+          row.className = 'flex items-center gap-2 border-b border-slate-200 dark:border-slate-700';
+          const box = document.createElement('input'); box.type = 'checkbox'; box.checked = seleccionados.has(String(article.IDArt));
+          box.className = 'ml-3 h-4 w-4 shrink-0'; box.setAttribute('aria-label', 'Seleccionar ' + (article.Descripcion || 'artículo'));
+          box.addEventListener('change', () => {
+            const id = String(article.IDArt);
+            if (box.checked) seleccionados.set(id, {article, cantidad: 1, tipo_unidad: 'Unidad'});
+            else seleccionados.delete(id);
+            updateSelection();
+          });
+          button.classList.add('min-w-0', 'flex-1'); row.append(box, button); results.appendChild(row);
+        }
+        results.classList.toggle('hidden', !results.childElementCount);
+      } catch (_) { if (token === generation) showError('No se pudo buscar artículos.'); }
+    }, 200);
+  });
+  input.addEventListener('keydown', async event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const q = input.value.trim();
+    if (!q) return;
+    const token = ++generation;
+    clearTimeout(timer);
+    try {
+      const params = new URLSearchParams({q, exacto: '1'});
+      const response = await fetch('{% url "core_api:articulo_search" %}?' + params);
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (token !== generation) return;
+      if (data.results?.length === 1) select(data.results[0]);
+      else showError('Código inexistente o ambiguo. Buscá por nombre y elegí un resultado.');
+    } catch (_) { showError('No se pudo consultar el código.'); }
+  });
+})();
+</script>
 {% endblock %}

@@ -1116,6 +1116,7 @@ def buscar_articulo_por_codigo_exacto(
                    COALESCE(a.CodigoArticuloT, CAST(a.CodigoArticulo AS CHAR), '') AS CodigoArticulo,
                    COALESCE(a.NombreArticulo, '') AS Descripcion,
                    a.id_manual,
+                   a.NroCodBarra, a.NroCodBarraF,
                    a.PrecioCosto,
                    a.Precio1V,
                    a.PNOficial,
@@ -1136,6 +1137,7 @@ def buscar_articulo_por_codigo_exacto(
                    COALESCE(a.CodigoArticuloT, CAST(a.CodigoArticulo AS CHAR), '') AS CodigoArticulo,
                    COALESCE(a.NombreArticulo, '') AS Descripcion,
                    a.id_manual,
+                   a.NroCodBarra, NULL AS NroCodBarraF,
                    a.PrecioCosto,
                    a.Precio1V,
                    a.PNOficial,
@@ -1166,6 +1168,8 @@ def buscar_articulo_por_codigo_exacto(
             "CodigoArticulo": str_or_default(row.get("CodigoArticulo"), "-"),
             "Descripcion": str_or_default(row.get("Descripcion"), "-"),
             "id_manual": str_or_default(row.get("id_manual"), "-"),
+            "NroCodBarra": str_or_default(row.get("NroCodBarra"), ""),
+            "NroCodBarraF": str_or_default(row.get("NroCodBarraF"), ""),
             "PrecioCosto": to_decimal_or_none(row.get("PrecioCosto")),
             "Precio1V": to_decimal_or_none(row.get("Precio1V")),
             "PNOficial": to_decimal_or_none(row.get("PNOficial")),
@@ -1393,7 +1397,7 @@ def buscar_articulos_para_movimiento(
             art_cols = {r["Field"] for r in cursor.fetchall()}
 
             opt_cols = []
-            for col in ("cantidad_uni", "unidad_art_peso", "marca", "multiplicador_vta"):
+            for col in ("cantidad_uni", "unidad_art_peso", "marca", "multiplicador_vta", "NroCodBarraF"):
                 if col in art_cols:
                     opt_cols.append(f"a.{col}")
                 else:
@@ -1411,7 +1415,7 @@ def buscar_articulos_para_movimiento(
                 SELECT a.IDArt,
                        COALESCE(a.CodigoArticuloT, CAST(a.CodigoArticulo AS CHAR), '') AS CodigoArticulo,
                        COALESCE(a.NombreArticulo, '') AS Descripcion,
-                       a.id_manual, a.PrecioCosto, a.Precio1V, a.PNOficial,
+                       a.id_manual, a.NroCodBarra, a.PrecioCosto, a.Precio1V, a.PNOficial,
                        COALESCE(iva.Alicuota, a.Alicuota, 0) AS Alicuota,
                        a.Moneda,
                        {opt_select}, a.lote AS lote_articulo,
@@ -1446,6 +1450,8 @@ def buscar_articulos_para_movimiento(
                 "CodigoArticulo": str_or_default(r.get("CodigoArticulo"), "-"),
                 "Descripcion": str_or_default(r.get("Descripcion"), "-"),
                 "id_manual": str_or_default(r.get("id_manual"), "-"),
+                "NroCodBarra": str_or_default(r.get("NroCodBarra"), ""),
+                "NroCodBarraF": str_or_default(r.get("NroCodBarraF"), ""),
                 "PrecioCosto": to_decimal_or_none(r.get("PrecioCosto")),
                 "Precio1V": to_decimal_or_none(r.get("Precio1V")),
                 "PNOficial": to_decimal_or_none(r.get("PNOficial")),

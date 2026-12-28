@@ -359,15 +359,34 @@ def articulo_search_api(request):
     tipo_art_fab = (request.GET.get('tipo_art_fab') or '').strip() or None
     from core.services.administranet_stock import _buscar_articulos_con_precios
     try:
-        items = _buscar_articulos_con_precios(
-            base_empresa,
-            q,
-            limit=limit,
-            lista_precio=lista_precio,
-            tipo_art_fab=tipo_art_fab,
-        )
+        if request.GET.get('exacto') == '1':
+            from core.services.administranet_stock import buscar_articulo_por_codigo_exacto
+            item = buscar_articulo_por_codigo_exacto(base_empresa, q) if q else None
+            if not item and q:
+                from core.services.administranet_compras import get_id_art_por_codigo
+                item = get_id_art_por_codigo(base_empresa, q)
+            items = [item] if item else []
+        elif request.GET.get('modo') == 'stock':
+            from core.services.administranet_stock import buscar_articulos_para_movimiento
+            items = buscar_articulos_para_movimiento(base_empresa, q, limit=limit)
+        else:
+            items = _buscar_articulos_con_precios(
+                base_empresa, q, limit=limit, lista_precio=lista_precio,
+                tipo_art_fab=tipo_art_fab,
+            )
     except Exception:
         items = []
+    if request.GET.get('fotos') == '1' and items:
+        try:
+            from ecom.services.catalogo_producto import fotos_urls_articulos
+            fotos = fotos_urls_articulos(
+                base_empresa, [item.get('IDArt') for item in items], max_ids=30,
+                site_url=request.build_absolute_uri('/').rstrip('/'),
+            )
+        except Exception:
+            fotos = {}
+        for item in items:
+            item['foto_url'] = fotos.get(int(item.get('IDArt') or 0), '')
     return JsonResponse({'results': items})
 
 
