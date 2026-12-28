@@ -826,6 +826,10 @@ def serializar_articulo_catalogo_ciego(fila: Dict[str, Any]) -> Dict[str, Any]:
         "codigo": str_or_default(fila.get("codigo"), "-"),
         "nombre": str_or_default(fila.get("nombre"), "-"),
         "ean": ean_list,
+        "ean_display": str_or_default(fila.get("ean_display"), ""),
+        "ean_bulto": str_or_default(fila.get("ean_bulto"), ""),
+        "unidades_display": str_or_default(fila.get("unidades_display"), ""),
+        "unidades_bulto": str_or_default(fila.get("unidades_bulto"), ""),
     }
 
 
@@ -1332,26 +1336,63 @@ def prefetch_catalogo_ciego(
                 f"COALESCE(a.id_manual, '-') AS codigo, "
                 f"COALESCE(a.NombreArticulo, '') AS nombre, "
                 f"COALESCE(a.NroCodBarra, '') AS ean1, "
-                f"COALESCE(a.NroCodBarraF, '') AS ean2 "
+                f"COALESCE(a.NroCodBarraF, '') AS ean2, "
+                f"COALESCE(a.nro_cod_barra_display, '') AS ean_display, "
+                f"COALESCE(a.nro_cod_barra_bulto, '') AS ean_bulto "
                 f"FROM inv_fisico_linea l "
                 f"INNER JOIN `{ta}` a ON a.IDArt = l.id_articulo "
                 f"WHERE l.id_campana = %s AND l.id_deposito = %s AND {filtro_art} "
                 f"ORDER BY a.NombreArticulo",
                 [id_campana, dep, *params_art],
             )
+            filas = list(cursor.fetchall())
+            from core.services.stock_presentaciones import PresentacionInvalida, factor_presentacion
+            ids = [int(r["id_articulo"]) for r in filas]
+            presentaciones = {}
+            for inicio in range(0, len(ids), 400):
+                lote = ids[inicio:inicio + 400]
+                placeholders = ",".join(["%s"] * len(lote))
+                cursor.execute(
+                    "SELECT ap.IDArt, ap.cantidad_unidad_display, ap.multiplicador_comp, "
+                    "ap.cantidad_display_bulto, a.lote, a.serie "
+                    "FROM articulo_prov ap INNER JOIN articulo a ON a.IDArt=ap.IDArt "
+                    f"WHERE ap.IDArt IN ({placeholders}) AND IFNULL(ap.anulado,'No')='No' "
+                    "ORDER BY ap.IDArt, "
+                    "CASE WHEN ap.CodProveedor=a.CodigoProveedor THEN 0 ELSE 1 END, "
+                    "ap.CodProveedor, ap.id_articulo_prov",
+                    lote,
+                )
+                for prov in cursor.fetchall():
+                    presentaciones.setdefault(int(prov["IDArt"]), prov)
             articulos = []
-            for r in cursor.fetchall():
+            for r in filas:
                 eans = []
-                for key in ("ean1", "ean2"):
+                for key in ("ean1", "ean2", "ean_display", "ean_bulto"):
                     val = str_or_default(r.get(key), "").strip()
                     if val and val not in eans:
                         eans.append(val)
+                factores = {"unidades_display": "", "unidades_bulto": ""}
+                datos = presentaciones.get(int(r["id_articulo"]))
+                if datos:
+                    for tipo, campo in (("Display", "unidades_display"), ("Bulto", "unidades_bulto")):
+                        try:
+                            factores[campo] = str(factor_presentacion(
+                                tipo, datos["cantidad_unidad_display"], datos["multiplicador_comp"],
+                                datos["cantidad_display_bulto"],
+                                usa_lote=str(datos["lote"] or "").strip().upper() == "SI",
+                                usa_serie=str(datos["serie"] or "").strip().upper() == "SI",
+                            ))
+                        except PresentacionInvalida:
+                            pass
                 articulos.append(
                     {
+                        **factores,
                         "id_articulo": r.get("id_articulo"),
                         "codigo": r.get("codigo"),
                         "nombre": r.get("nombre"),
                         "ean": eans,
+                        "ean_display": r.get("ean_display"),
+                        "ean_bulto": r.get("ean_bulto"),
                     }
                 )
             raw = {

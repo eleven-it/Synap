@@ -4,10 +4,15 @@ from . import views
 from . import api_views
 from . import mobile_views
 from . import prep_cajas_views
+from . import articulo_actualizacion_views
 
 app_name = "stock"
 
 urlpatterns = [
+    path("articulos/actualizacion-rapida/", articulo_actualizacion_views.pagina, name="articulo_actualizacion"),
+    path("articulos/actualizacion-rapida/buscar/", articulo_actualizacion_views.buscar, name="articulo_actualizacion_buscar"),
+    path("articulos/actualizacion-rapida/<int:id_articulo>/", articulo_actualizacion_views.ficha, name="articulo_actualizacion_ficha"),
+    path("articulos/foto/<int:id_foto>/", articulo_actualizacion_views.foto, name="articulo_actualizacion_foto"),
     path("preparacion-cajas/", prep_cajas_views.pagina, name="prep_cajas"),
     path("api/preparacion-cajas/buscar/", prep_cajas_views.buscar, name="prep_cajas_buscar"),
     path("api/preparacion-cajas/<int:codigo_prep>/", prep_cajas_views.estado, name="prep_cajas_estado"),
@@ -17,6 +22,8 @@ urlpatterns = [
     path("api/preparacion-cajas/<int:codigo_prep>/reserva/", prep_cajas_views.reserva, name="prep_cajas_reserva"),
     path("manual/", views.manual_usuario_view, name="manual_usuario"),
     path("ingreso-movimiento/", views.alta_movimiento_view, name="alta_movimiento"),
+    path("transferencias/", views.transferencias_pendientes_view, name="transferencias_pendientes"),
+    path("transferencias/<int:id_transferencia>/", views.transferencia_recepcion_view, name="transferencia_recepcion"),
     path("pedido-interno/", views.pedido_interno_lista_view, name="pedido_interno_lista"),
     path("pedido-interno/nuevo/", views.pedido_interno_nuevo_view, name="pedido_interno_nuevo"),
     path("api/pedido-interno/crear/", api_views.api_pedido_interno_crear, name="api_pedido_interno_crear"),

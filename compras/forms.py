@@ -77,12 +77,12 @@ class RemitoCompraCabeceraForm(forms.Form):
         initial="defecto_usuario",
         widget=forms.Select(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2"}),
     )
-    # Pie (totales)
+    # El importe se conserva en el contrato de persistencia, sin pedirlo en el remito.
     importe_total = forms.DecimalField(
         label="Total General",
         required=False,
         decimal_places=2,
-        widget=forms.TextInput(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-right", "readonly": "readonly"}),
+        widget=forms.HiddenInput(),
     )
     exento = forms.DecimalField(
         label="Exento",
@@ -128,11 +128,12 @@ class RemitoCompraCabeceraForm(forms.Form):
 class AltaRenglonRemitoForm(forms.Form):
     """Alta de un renglón temporal en cuerpostockp (paridad AceptarStock / agregar línea)."""
 
+    id_articulo = forms.IntegerField(required=False, min_value=1, widget=forms.HiddenInput())
     codigo_articulo = forms.CharField(
         label="Código artículo",
-        max_length=50,
+        max_length=255,
         required=True,
-        widget=forms.TextInput(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2", "placeholder": "Código"}),
+        widget=forms.TextInput(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2", "placeholder": "Nombre, EAN o código", "autocomplete": "off", "role": "combobox", "aria-controls": "remito-articulos-resultados"}),
     )
     descripcion = forms.CharField(
         label="Descripción",
@@ -147,6 +148,13 @@ class AltaRenglonRemitoForm(forms.Form):
         decimal_places=4,
         widget=forms.NumberInput(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2", "step": "0.0001"}),
     )
+    tipo_unidad = forms.ChoiceField(
+        label="Presentación",
+        required=True,
+        choices=(("Unidad", "Unidad"), ("Display", "Display"), ("Bulto", "Bulto")),
+        initial="Unidad",
+        widget=forms.Select(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2"}),
+    )
     id_deposito = forms.TypedChoiceField(
         label="Depósito",
         required=False,
@@ -154,14 +162,6 @@ class AltaRenglonRemitoForm(forms.Form):
         empty_value=None,
         widget=forms.Select(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2"}),
     )
-    precio_costo_u = forms.DecimalField(
-        label="Precio costo x unidad",
-        required=True,
-        decimal_places=4,
-        min_value=0,
-        widget=forms.NumberInput(attrs={"class": "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2", "step": "0.0001"}),
-    )
-
     def __init__(self, depositos_choices=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if depositos_choices is not None:

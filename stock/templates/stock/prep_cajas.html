@@ -2,19 +2,20 @@
 {% load static %}
 {% block title %}Armado de cajas · Synap{% endblock %}
 {% block content %}
-<section id="prep-cajas" class="mx-auto max-w-7xl px-3 py-4 pb-24 text-slate-900 dark:text-slate-100 sm:px-6"
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
+<section id="prep-cajas" class="sw-page"
          data-buscar="{{ url_buscar }}" data-estado="{{ url_estado }}"
          data-abrir="{{ url_abrir }}" data-lectura="{{ url_lectura }}"
          data-accion="{{ url_accion }}" data-reserva="{{ url_reserva }}">
   {% csrf_token %}
-  <header class="mb-4 rounded-xl bg-slate-800 p-4 text-white">
+  <header class="sw-hero"><div>
     <p class="text-xs text-slate-300">Stock · Preparación de pedidos</p>
     <h1 class="text-xl font-bold">Armado de cajas</h1>
     <p class="text-sm text-slate-200">Escaneá una sola vez mientras retirás los artículos de la góndola.</p>
-  </header>
+  </div></header>
 
   <div class="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
-    <aside class="rounded-xl border border-slate-200 bg-white p-3 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+    <aside class="sw-context">
       <label for="prep-buscar" class="block text-sm font-semibold">Preparación de pedidos</label>
       <input id="prep-buscar" type="search" placeholder="Número o código de preparación"
              class="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3 text-base text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white">

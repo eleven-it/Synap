@@ -1,0 +1,46 @@
+{% extends "base_app.html" %}
+{% load static %}
+{% block title %}Control de entrada | Synap{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
+<main class="sw-page">
+  <header class="sw-hero">
+    <h1>Control de entrada de compras</h1>
+    <span class="text-xs text-slate-200">Las lecturas no modifican stock</span>
+  </header>
+  {% if error %}<p role="alert" class="mb-3 rounded-lg bg-red-100 p-2 text-red-800 dark:bg-red-950 dark:text-red-100">{{ error }}</p>{% endif %}
+  <form method="get" class="sw-context" role="search">
+    <div class="sw-section-head"><span>Buscar órdenes pendientes</span></div>
+    <div class="sw-filter-grid">
+      <label>OC o proveedor<input name="q" value="{{ filtros.q|default:'' }}" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600" placeholder="Número o nombre"></label>
+      <label>Desde<input type="date" name="desde" value="{{ filtros.desde|default:'' }}" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600"></label>
+      <label>Hasta<input type="date" name="hasta" value="{{ filtros.hasta|default:'' }}" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600"></label>
+      <label>Depósito<select name="deposito" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600">
+        <option value="">Todos los asignados</option>
+        {% for d in depositos %}<option value="{{ d.CodDeposito }}" {% if filtros.deposito == d.CodDeposito|stringformat:'s' %}selected{% endif %}>{{ d.NombreDeposito }}</option>{% endfor %}
+      </select></label>
+      <button class="min-h-8 rounded-lg bg-blue-700 px-4 text-white">Buscar</button>
+    </div>
+  </form>
+  <section class="sw-articles overflow-hidden">
+    <div class="border-b border-slate-200 px-3 py-2 dark:border-slate-700"><h2 class="sw-section-title !mb-0">Órdenes pendientes</h2></div>
+    {% for oc in ordenes %}
+      <form method="post" class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 last:border-0 dark:border-slate-700">
+        {% csrf_token %}<input type="hidden" name="codigo_oc" value="{{ oc.CodigoMovimiento }}">
+        <div><strong>OC {{ oc.NroComprobante }}</strong><span class="ml-2 text-slate-600 dark:text-slate-300">{{ oc.proveedor }} · {{ oc.Fecha|date:"d/m/Y" }} · {{ oc.Estado }}</span></div>
+        <button class="min-h-8 rounded-lg bg-blue-700 px-3 text-white">Abrir control</button>
+      </form>
+    {% empty %}<p class="sw-empty">No hay órdenes pendientes.</p>{% endfor %}
+  </section>
+  <section class="sw-articles overflow-x-auto">
+    <div class="border-b border-slate-200 px-3 py-2 dark:border-slate-700"><h2 class="sw-section-title !mb-0">Últimos controles</h2></div>
+    <table class="min-w-[850px] w-full text-left"><thead><tr><th>OC / proveedor</th><th>Inicio</th><th>Estado</th><th>Remito</th><th>Usuarios</th><th>Detalle</th></tr></thead>
+      <tbody>{% for c in controles %}<tr>
+        <td>{{ c.NroComprobante }}<br>{{ c.proveedor }}</td><td>{{ c.fecha_creacion|date:"d/m/Y H:i" }}</td><td>{{ c.resultado|default:c.estado }}</td><td>{{ c.codigo_remito|default:"—" }}</td>
+        <td>Contó #{{ c.id_usuario }}{% if c.id_usuario_confirma %}<br>Confirmó #{{ c.id_usuario_confirma }}{% endif %}</td>
+        <td><a class="text-blue-700 underline dark:text-sky-300" href="{% url 'compras:control_entrada_detalle' c.id %}">Ver</a></td>
+      </tr>{% empty %}<tr><td colspan="6" class="sw-empty">Aún no hay controles.</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+</main>
+{% endblock %}

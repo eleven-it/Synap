@@ -1,14 +1,6 @@
 {% extends "base_app.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block title %}Consulta Ficha de Stock | Synap{% endblock %}
 {% block content %}
-<nav class="mb-4 text-sm text-gray-600 dark:text-gray-400" aria-label="Breadcrumb">
-  <a href="{% url 'core:dashboard' %}" class="hover:underline">Inicio</a>
-  <span class="mx-1">/</span>
-  <span>Stock</span>
-  <span class="mx-1">/</span>
-  <span class="text-gray-900 dark:text-gray-100">Consulta Ficha de Stock</span>
-</nav>
-<h1 class="text-2xl font-semibold text-gray-900 dark:text-white mb-4">Consulta Ficha de Stock</h1>
-<p class="text-gray-600 dark:text-gray-400">Saldos por artículo y depósito. En construcción.</p>
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}"><main class="sw-page"><header class="sw-hero"><h1>Consulta Ficha de Stock</h1></header><section class="sw-context">Saldos por artículo y depósito. En construcción.</section></main>
 {% endblock %}

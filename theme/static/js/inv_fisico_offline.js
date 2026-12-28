@@ -77,7 +77,7 @@
   }
 
   async function buscarPorEan(ean) {
-    /** Coincidencia exacta por EAN (NroCodBarra / NroCodBarraF). Sin código manual ni ID. */
+    /** Coincidencia exacta por los cuatro códigos de barras del artículo. */
     var codigo = String(ean || '').trim();
     if (!codigo) return null;
     var db = await openDB();
@@ -113,7 +113,10 @@
     var hits = [];
     (all || []).forEach(function (val) {
       var nombre = String((val && val.nombre) || '').toLowerCase();
-      if (nombre && nombre.indexOf(qNorm) !== -1) {
+      var codigo = String((val && val.codigo) || '').toLowerCase();
+      var id = String((val && val.id_articulo) || '');
+      if ((nombre && nombre.indexOf(qNorm) !== -1) ||
+          (codigo && codigo.indexOf(qNorm) !== -1) || id === q) {
         hits.push(val);
       }
     });

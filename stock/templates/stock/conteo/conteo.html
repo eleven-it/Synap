@@ -4,17 +4,18 @@
 {% block title %}Conteo · Campaña {{ campana.id_campana }} · Synap{% endblock %}
 
 {% block content %}
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="{% static 'js/inv_fisico_offline.js' %}?v=inv3"></script>
 
-<section class="mx-auto flex w-full min-w-0 max-w-none flex-col px-3 py-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pb-32"
+<section class="sw-page mx-auto flex w-full min-w-0 max-w-none flex-col px-3 py-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pb-32"
          x-data="conteoInvFisico()"
          x-init="init()"
          @online.window="onOnline()"
          @offline.window="onOffline()">
 
     {# Cabecera canónica — mismo patrón que /stock/inventario/ y crear campaña #}
-    <div class="mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 shadow-md sm:px-4">
+    <div class="sw-hero mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 shadow-md sm:px-4">
         <header class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div class="min-w-0 flex-1">
                 <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Stock · Inventario físico · Conteo</p>
@@ -159,6 +160,14 @@
                         Ya contado: <strong class="tabular-nums" x-text="cantidadPrevia"></strong>. Corregí la cifra y confirmá.
                     </p>
                 </div>
+                <label class="block w-full shrink-0 lg:w-36">
+                    <span class="text-sm font-medium text-slate-700 dark:text-slate-200">Presentación</span>
+                    <select x-model="tipoPresentacion" class="mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white">
+                      <option value="Unidad">Unidad</option>
+                      <option value="Display" :disabled="!(Number(articuloSel.unidades_display) > 1)">Display</option>
+                      <option value="Bulto" :disabled="!(Number(articuloSel.unidades_bulto) > 1)">Bulto</option>
+                    </select>
+                </label>
                 <label class="block w-full shrink-0 lg:w-40">
                     <span class="text-sm font-medium text-slate-700 dark:text-slate-200">Cantidad</span>
                     <input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" x-model="cantidadInput"
@@ -174,6 +183,8 @@
                     <span x-text="yaContadoActual ? 'Corregir conteo' : 'Registrar conteo'"></span>
                 </button>
             </div>
+            <p x-show="tipoPresentacion !== 'Unidad'" x-cloak class="mt-2 text-xs font-semibold text-purple-700 dark:text-purple-200"
+               x-text="cantidadInput + ' ' + tipoPresentacion + ' = ' + cantidadUnidadesBase + ' unidades de stock'"></p>
             <p x-show="avisoCantidad" x-cloak class="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300" x-text="avisoCantidad"></p>
             <div class="mt-3 grid grid-cols-3 gap-2 lg:hidden" aria-label="Teclado numérico para cantidad">
                 <template x-for="digito in ['1', '2', '3', '4', '5', '6', '7', '8', '9']" :key="digito">

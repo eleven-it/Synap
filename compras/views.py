@@ -5,6 +5,7 @@ Hub: listado proveedores, precheck y redirección a Factura/NC/ND/OP según acci
 """
 import json
 from datetime import date
+from decimal import Decimal
 
 from django.contrib import messages
 from django.http import JsonResponse
@@ -40,6 +41,13 @@ from core.services.administranet_compras import (
     limpiar_temporales_usuario,
 )
 from core.services.administranet_permisos_sistema import AdministraNETPermisosSistemaService
+from core.mysql_pool import get_connection
+from core.services.stock_presentaciones import (
+    PresentacionInvalida,
+    datos_presentacion_articulo,
+    factor_presentacion,
+)
+from core.decorators import tiene_permiso
 from compras.forms import AltaRenglonRemitoForm, RemitoCompraCabeceraForm
 
 
@@ -107,6 +115,7 @@ def _modo_deposito_post(request):
 
 
 @require_http_methods(["GET", "POST"])
+@tiene_permiso("compras.crear")
 def remito_compra_form(request):
     """
     Formulario Remito de compra (paridad PRemito.frm).
@@ -170,7 +179,11 @@ def remito_compra_form(request):
                 "detalle": form.cleaned_data.get("detalle") or "",
                 "codigo_proveedor": form.cleaned_data.get("codigo_proveedor"),
                 "id_deposito": form.cleaned_data.get("id_deposito"),
-                "importe_total": form.cleaned_data.get("importe_total"),
+                # La OC o factura importada conserva su valor; el remito no pide precio.
+                "importe_total": sum(
+                    (Decimal(str(r.get("PrecioNetoxR") or r.get("PrecioCostoxR") or 0)) for r in renglones),
+                    Decimal(0),
+                ),
                 "exento": form.cleaned_data.get("exento") or 0,
                 "subtotal1": form.cleaned_data.get("subtotal1") or 0,
                 "subtotal2": form.cleaned_data.get("subtotal2") or 0,
@@ -355,8 +368,8 @@ def añadir_renglon(request):
     codigo_articulo = (form.cleaned_data.get("codigo_articulo") or "").strip()
     descripcion = (form.cleaned_data.get("descripcion") or "").strip()
     cantidad = form.cleaned_data.get("cantidad")
+    tipo_unidad = form.cleaned_data.get("tipo_unidad")
     id_deposito = form.cleaned_data.get("id_deposito")
-    precio_costo_u = form.cleaned_data.get("precio_costo_u")
     # Paridad VB6 Deposito_Seleccion:
     # - por_articulo: usa depósito por renglón
     # - seleccionado: usa depósito global seleccionado
@@ -370,9 +383,11 @@ def añadir_renglon(request):
             deposito_final = int(id_deposito_usuario) if id_deposito_usuario is not None else id_deposito_inicial
         except (TypeError, ValueError):
             deposito_final = id_deposito_inicial
-    art = get_id_art_por_codigo(base_empresa, codigo_articulo)
+    art = get_id_art_por_codigo(
+        base_empresa, codigo_articulo, id_art=form.cleaned_data.get("id_articulo")
+    )
     if not art:
-        messages.error(request, f"No se encontró artículo con código «{codigo_articulo}».")
+        messages.error(request, "No se encontró el artículo. Elegí un resultado de la búsqueda o escaneá un código válido.")
         hoy = date.today().isoformat()
         form_remito = RemitoCompraCabeceraForm(
             depositos_choices=depositos_choices,
@@ -394,6 +409,29 @@ def añadir_renglon(request):
             "form_alta_renglon": form,
         })
     id_art = art.get("IDArt")
+    if tipo_unidad != "Unidad":
+        try:
+            with get_connection(base_empresa) as conn:
+                cursor = conn.cursor()
+                try:
+                    presentacion = datos_presentacion_articulo(cursor, id_art)
+                finally:
+                    cursor.close()
+            factor = factor_presentacion(
+                tipo_unidad,
+                presentacion["unidades_display"],
+                presentacion["multiplicador_comp"],
+                presentacion["displays_bulto"],
+                usa_lote=presentacion["lote"],
+                usa_serie=presentacion["serie"],
+            )
+            cantidad *= factor
+        except PresentacionInvalida as exc:
+            messages.error(request, str(exc))
+            return redirect("compras:remito_compra_form")
+        except Exception:
+            messages.error(request, "No se pudo validar la presentación del artículo.")
+            return redirect("compras:remito_compra_form")
     if not descripcion and art.get("Descripcion"):
         descripcion = art.get("Descripcion") or ""
     cod_art = art.get("CodigoArticulo") or codigo_articulo
@@ -427,7 +465,7 @@ def añadir_renglon(request):
         descripcion=descripcion,
         cantidad=cantidad,
         cod_deposito=deposito_final,
-        precio_costo_u=precio_costo_u,
+        precio_costo_u=Decimal(0),
     )
     if orden is not None:
         messages.success(request, "Renglón agregado.")

@@ -67,12 +67,15 @@ APPS_MENU = [
                 "seccion": _("Movimientos"),
                 "items": [
                     {"label": _("Ingreso Mov. Stock"), "url": "stock:alta_movimiento", "icon": "add_circle", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_ingreso"},
+                    {"label": _("Transferencias por recibir"), "url": "stock:transferencias_pendientes", "icon": "inventory", "permission": "stock.transferencia.recibir", "menu_item_id": "stock_transferencias_recepcion"},
                     {"label": _("Remito de Compra"), "url": "compras:remito_compra_form", "icon": "receipt", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_remito_compra"},
+                    {"label": _("Control de entrada de OC"), "url": "compras:control_entrada_lista", "icon": "qr_code_scanner", "permission": "compras.contar_entrada", "menu_item_id": "stock_control_entrada_oc"},
                     {"label": _("Remito de Venta"), "url": "stock:alta_movimiento", "icon": "receipt_long", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_remito_venta"},
                     {"label": _("Pedido interno a depósito / compras"), "url": "stock:pedido_interno_lista", "icon": "swap_horiz", "permission": "stock.crear_movimiento", "menu_item_id": "stock_mov_pedido_interno"},
                     {"label": _("Inventario"), "url": "stock:inventario", "icon": "inventory_2", "permission": "stock.consultas", "menu_item_id": "stock_mov_inventario"},
                     {"label": _("Inventario físico (campañas)"), "url": "stock:inventario_fisico_list", "icon": "fact_check", "permission": "stock.inventario_fisico.gestionar", "menu_item_id": "stock_inv_fisico_campanas"},
                     {"label": _("Conteo inventario físico"), "url": "stock:conteo_mis", "icon": "qr_code_scanner", "permission": "stock.inventario_fisico.contar", "menu_item_id": "stock_inv_fisico_conteo"},
+                    {"label": _("Códigos y fotos de artículos"), "url": "stock:articulo_actualizacion", "icon": "photo_camera", "permission": "stock.articulos.actualizar", "menu_item_id": "stock_articulos_codigos_fotos"},
                     {"label": _("Armado de cajas"), "url": "stock:prep_cajas", "icon": "inventory_2", "permission": "stock.preparacion_cajas", "menu_item_id": "stock_prep_cajas"},
                 ]
             },
@@ -95,6 +98,7 @@ APPS_MENU = [
             {
                 "seccion": _("Comprobantes de compra"),
                 "items": [
+                    {"label": _("Presupuestos y órdenes"), "url": "compras:circuito_bandeja", "icon": "shopping_cart", "permission": "compras.ver", "menu_item_id": "compras_circuito_movil"},
                     {"label": _("Expedientes captura"), "url": "factura_compra_captura_web:lista-expedientes", "icon": "folder_open", "permission": "compras.ver", "menu_item_id": "stock_cc_expedientes_captura"},
                     {"label": _("Captura móvil"), "url": "factura_compra_captura_web:captura-movil", "icon": "add_a_photo", "permission": "compras.ver", "menu_item_id": "stock_cc_captura_movil"},
                     {"label": _("Facturación"), "url": "compras:factura_compra", "icon": "receipt", "permission": "stock.ver", "menu_item_id": "stock_cc_facturacion"},
@@ -1967,4 +1971,3 @@ def get_user_empresa(request):
     Alias de get_empresa_actual para mantener compatibilidad con código existente
     """
     return get_empresa_actual(request)
-

@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 ENVIRONMENT = config('ENVIRONMENT', default='production')
 DEBUG = config('DEBUG', default=False, cast=bool)
 SYNAP_LOCAL_HTTP = config('SYNAP_LOCAL_HTTP', default=False, cast=bool)
+SYNAP_LOOPBACK_HTTP = config('SYNAP_LOOPBACK_HTTP', default=False, cast=bool)
 
 # Base Directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,6 +26,13 @@ if ENVIRONMENT.strip().lower() in ('production', 'produccion') and not str(_SECR
         'SECRET_KEY es obligatorio cuando ENVIRONMENT es production o produccion.'
     )
 ALLOWED_HOSTS = list(config('ALLOWED_HOSTS', default='127.0.0.1,localhost,testserver,synap.administranet.com.ar', cast=Csv()))
+if SYNAP_LOOPBACK_HTTP:
+    if SYNAP_LOCAL_HTTP or config('SYNAP_BIND_ADDRESS', default='') != '127.0.0.1':
+        raise ImproperlyConfigured(
+            'SYNAP_LOOPBACK_HTTP requiere SYNAP_LOCAL_HTTP=False y SYNAP_BIND_ADDRESS=127.0.0.1.'
+        )
+    if not config('SITE_URL', default='').strip().lower().startswith('https://'):
+        raise ImproperlyConfigured('SYNAP_LOOPBACK_HTTP requiere SITE_URL con HTTPS público.')
 if SYNAP_LOCAL_HTTP:
     # Instalaciones locales sin proxy TLS. Evitar que este modo exponga el login por una IP o dominio.
     _local_hosts = {'localhost', '127.0.0.1', 'testserver'}
@@ -111,6 +119,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'django_project.loopback_http.LoopbackHttpMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -354,7 +363,7 @@ SESSION_COOKIE_HTTPONLY = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # Configuración HTTPS
-SECURE_SSL_REDIRECT = not DEBUG and not SYNAP_LOCAL_HTTP
+SECURE_SSL_REDIRECT = not DEBUG and not SYNAP_LOCAL_HTTP and not SYNAP_LOOPBACK_HTTP
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_REDIRECT_EXEMPT = [r'^static/', r'^media/']
 SECURE_HSTS_SECONDS = 0 if SYNAP_LOCAL_HTTP else 31536000

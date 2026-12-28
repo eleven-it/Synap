@@ -7,6 +7,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
 from core.decorators import tiene_permiso
+from core.mysql_pool import mysql_cursor
 from core.services import administranet_stock as svc
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,17 @@ def _session_context(request):
     }, None
 
 
+def _tiene_permiso_usuario(request, codigo):
+    user = getattr(request, "user", None)
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if (hasattr(user, "is_admin") and user.is_admin()) or str(
+        getattr(user, "cod_usuario", "") or ""
+    ).strip().lower() == "supervisor":
+        return True
+    return bool(hasattr(user, "tiene_permiso") and user.tiene_permiso(codigo))
+
+
 @tiene_permiso("stock.crear_movimiento")
 @require_http_methods(["GET"])
 def api_ingreso_datos_iniciales(request):
@@ -85,6 +97,16 @@ def api_ingreso_datos_iniciales(request):
     datos = svc.get_datos_iniciales_ingreso_stock(
         ctx["base_empresa"], ctx["id_puesto"], incluir_pedidos_produccion=False,
     )
+    try:
+        with mysql_cursor(ctx["base_empresa"], dict_cursor=True) as cursor:
+            cursor.execute(
+                "SELECT CodDeposito, COALESCE(NombreDeposito,'') AS NombreDeposito "
+                "FROM deposito WHERE COALESCE(anulado,'No')='No' ORDER BY NombreDeposito"
+            )
+            datos["depositos_destino"] = [dict(row) for row in cursor.fetchall()]
+    except Exception:
+        logger.exception("No se pudieron cargar depósitos destino")
+        datos["depositos_destino"] = datos.get("depositos", [])
     return JsonResponse(datos)
 
 
@@ -119,6 +141,17 @@ def api_ingreso_articulos(request):
         except Exception as e:
             logger.warning("Búsqueda ensamblados fallida: %s", e)
             items = []
+        if request.GET.get("fotos") == "1" and items:
+            try:
+                from ecom.services.catalogo_producto import fotos_urls_articulos
+                fotos = fotos_urls_articulos(
+                    ctx["base_empresa"], [item.get("IDArt") for item in items],
+                    max_ids=50, site_url=request.build_absolute_uri("/").rstrip("/"),
+                )
+            except Exception:
+                fotos = {}
+            for item in items:
+                item["foto_url"] = fotos.get(int(item.get("IDArt") or 0), "")
         return JsonResponse({"articulos": items, "solo_ensamblados": True})
     if detalle:
         limit_detalle = min(limit, 15)
@@ -131,6 +164,17 @@ def api_ingreso_articulos(request):
             items = svc.buscar_articulos(ctx["base_empresa"], q, limit=limit)
     else:
         items = svc.buscar_articulos(ctx["base_empresa"], q, limit=limit)
+    if request.GET.get("fotos") == "1" and items:
+        try:
+            from ecom.services.catalogo_producto import fotos_urls_articulos
+            fotos = fotos_urls_articulos(
+                ctx["base_empresa"], [item.get("IDArt") for item in items],
+                max_ids=50, site_url=request.build_absolute_uri("/").rstrip("/"),
+            )
+        except Exception:
+            fotos = {}
+        for item in items:
+            item["foto_url"] = fotos.get(int(item.get("IDArt") or 0), "")
     return JsonResponse({"articulos": items})
 
 
@@ -257,7 +301,10 @@ def api_ingreso_renglon_add(request):
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
     es = (data.get("ES") or "E").strip().upper()
-    cantidad = float(data.get("Cantidad") or 1)
+    try:
+        cantidad = float(1 if data.get("Cantidad") is None else data["Cantidad"])
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "Cantidad inválida."}, status=400)
     datos = {
         "IDArt": data.get("IDArt"),
         "CodigoArticulo": data.get("CodigoArticulo", ""),
@@ -325,7 +372,10 @@ def api_ingreso_renglon_update(request, orden):
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
     es = (data.get("ES") or "E").strip().upper()
-    cantidad = float(data.get("Cantidad") or 1)
+    try:
+        cantidad = float(1 if data.get("Cantidad") is None else data["Cantidad"])
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "Cantidad inválida."}, status=400)
     datos = {
         "IDArt": data.get("IDArt"),
         "CodigoArticulo": data.get("CodigoArticulo", ""),
@@ -645,12 +695,34 @@ def api_ingreso_confirmar(request):
         renglones = data["renglones"]
     if not renglones:
         return JsonResponse({"error": "Debe agregar al menos un ítem a la lista."}, status=400)
+    if str(cabecera.get("motivo_movimiento") or "") == "6":
+        modo = str(data.get("modo_transferencia") or "pendiente").strip().lower()
+        if modo not in ("pendiente", "directa"):
+            return JsonResponse({"error": "Modo de transferencia inválido."}, status=400)
+        if modo == "pendiente":
+            from stock.services.transferencia_recepcion import crear_pendiente
+            ok, resultado = crear_pendiente(
+                ctx["base_empresa"], ctx["id_usuario"], ctx["id_puesto"],
+                getattr(request.user, "cod_usuario", "") or str(request.user),
+                cabecera, renglones,
+            )
+            if not ok:
+                return JsonResponse(resultado, status=400)
+            return JsonResponse({
+                "ok": True, "pendiente": True, "id_transferencia": resultado["id"],
+                "mensaje": f"Transferencia #{resultado['id']} pendiente de recepción. El stock aún no cambió.",
+            })
+        if not _tiene_permiso_usuario(request, "stock.transferencia.directa"):
+            return JsonResponse({"error": "No tiene permiso para impactar transferencias directamente."}, status=403)
+    else:
+        modo = None
     ok, codigo_mov, nro_comp, mensaje, schema_errores = svc.alta_movimiento(
         base_empresa=ctx["base_empresa"],
         id_usuario=ctx["id_usuario"],
         id_puesto=ctx["id_puesto"],
         cabecera=cabecera,
         renglones=renglones,
+        permitir_transferencia_directa=modo == "directa",
     )
     if not ok:
         payload = {"error": mensaje or "Error al grabar el movimiento."}
