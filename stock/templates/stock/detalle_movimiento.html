@@ -1,31 +1,11 @@
 {% extends "base_app.html" %}
-{% load i18n %}
-{% block title %}Detalle movimiento {{ mov.nro_comprobante|default:codigo_movimiento }} | Synap{% endblock %}
+{% load i18n static %}
+{% block title %}Detalle movimiento {{ mov.nro_comprobante|default:codigo_movimiento }} | Synap</main>
+{% endblock %}
 {% block content %}
-<nav class="mb-4 text-sm text-gray-600 dark:text-gray-400" aria-label="Breadcrumb">
-  <a href="{% url 'core:dashboard' %}" class="hover:underline">Inicio</a>
-  <span class="mx-1">/</span>
-  <a href="{% url 'stock:visualiza_movimientos' %}" class="hover:underline">Stock</a>
-  <span class="mx-1">/</span>
-  <span class="text-gray-900 dark:text-gray-100">Detalle {{ mov.nro_comprobante|default:codigo_movimiento }}</span>
-</nav>
-<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
-  <h1 class="text-2xl font-semibold text-gray-900 dark:text-white min-w-0 break-words">Movimiento {{ mov.nro_comprobante|default:codigo_movimiento }}</h1>
-  <div class="flex flex-wrap items-center gap-2 min-w-0">
-    {% if request.is_mobile %}
-    <span class="text-sm text-gray-500 dark:text-gray-400">Comprobante</span>
-    <a href="{% url 'stock:movimiento_pdf' codigo_movimiento=codigo_movimiento %}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-4 py-2 rounded-md text-sm font-medium border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
-      Descargar PDF
-    </a>
-    {% else %}
-    <a href="{% url 'stock:movimiento_pdf' codigo_movimiento=codigo_movimiento %}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700">
-      Descargar comprobante PDF
-    </a>
-    {% endif %}
-  </div>
-</div>
-
-<div class="mb-6 p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
+<main class="sw-page"><a href="{% url 'stock:visualiza_movimientos' %}" class="mb-2 inline-block text-blue-700 underline dark:text-sky-300">← Movimientos</a><header class="sw-hero"><h1>Movimiento {{ mov.nro_comprobante|default:codigo_movimiento }}</h1><a href="{% url 'stock:movimiento_pdf' codigo_movimiento=codigo_movimiento %}" target="_blank" rel="noopener noreferrer" class="text-sky-200 underline">Descargar comprobante PDF</a></header>
+<div class="sw-context">
   <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Cabecera</h2>
   <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
     <div>
@@ -59,7 +39,7 @@
   </dl>
 </div>
 
-<h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-3">Renglones</h2>
+<h2 class="sw-section-title">Renglones</h2>
 {% if renglones %}
 <!-- Móvil: renglones en cards (sin scroll horizontal) -->
 <div class="md:hidden space-y-3">
@@ -82,7 +62,7 @@
   {% endfor %}
 </div>
 <!-- Desktop: tabla -->
-<div class="hidden md:block overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow">
+<div class="sw-articles hidden overflow-x-auto md:block">
   <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
     <thead class="bg-gray-50 dark:bg-gray-700">
       <tr>

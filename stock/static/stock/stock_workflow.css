@@ -2,6 +2,7 @@
 .sw-page{width:100%;max-width:none;margin:0 auto;padding:12px clamp(12px,2.6vw,48px) 96px;color:#0f172a;font-size:.8rem}
 .sw-hero{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding:10px 16px;border-radius:10px;background:#1e293b;color:#fff;box-shadow:0 3px 9px #0f172a20}
 .sw-hero h1{margin:0;font-size:1rem;line-height:1.4;font-weight:700;color:#fff}
+.sw-hero>header{width:100%}
 .sw-hero p{color:#cbd5e1}
 .sw-context{margin-bottom:12px;padding:12px 14px;border:1px solid #e9d5ff;border-radius:12px;background:linear-gradient(135deg,#faf5ff,#f8fafc);box-shadow:0 1px 4px #0f172a0b}
 .sw-articles{margin-bottom:12px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;box-shadow:0 1px 4px #0f172a0b}

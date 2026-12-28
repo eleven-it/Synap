@@ -13,40 +13,26 @@
   {% if control.estado == 'Confirmado' %}
   <p class="p-3 rounded bg-green-100 text-green-900">Control {{ control.resultado }}. Remito #{{ control.codigo_remito }} confirmado por usuario {{ control.id_usuario_confirma }}.</p>
   {% else %}
-  <form id="lectura" method="post" class="sw-context sticky top-0 z-10 flex flex-wrap gap-2">
-    {% csrf_token %}
-    <input type="hidden" name="accion" value="leer">
-    <label class="flex-1 min-w-48">Código de barras o interno
-      <input id="codigo" name="codigo" autofocus autocomplete="off" required role="combobox" aria-controls="control-sugerencias" aria-expanded="false"
-             class="w-full border rounded bg-white p-3 text-lg dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="EAN, código interno o nombre">
-    </label>
-    <label class="w-24">Cantidad
-      <input name="cantidad" type="number" min="0.0001" step="any" value="1"
-             class="w-full border rounded bg-white p-3 text-lg text-right dark:border-slate-600 dark:bg-slate-900 dark:text-white">
-    </label>
-    <label class="flex-1 min-w-32">Lote
-      <input name="cod_lote" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="Si el artículo usa lote">
-    </label>
-    <label class="flex-1 min-w-36">Vencimiento lote
-      <input name="vto_lote" type="date" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
-    </label>
-    <label class="flex-1 min-w-32">Número de serie
-      <input name="nro_serie" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white" placeholder="Una serie por unidad">
-    </label>
-    <label class="flex-1 min-w-36">Vencimiento serie
-      <input name="vto_serie" type="date" class="w-full border rounded bg-white p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
-    </label>
-    <button class="self-end rounded bg-blue-700 text-white px-5 py-3">Sumar</button>
+  <form id="lectura" method="post" class="sw-context">
+    {% csrf_token %}<input type="hidden" name="accion" value="leer">
+    <div class="sw-section-head"><span>Registrar lectura</span></div>
+    <div class="sw-search"><label for="codigo" class="block font-semibold">Artículo · EAN, IDArt, código manual o nombre</label>
+      <div class="mt-1 flex flex-wrap gap-2"><input id="codigo" name="codigo" autofocus autocomplete="off" required role="combobox" aria-controls="control-sugerencias" aria-expanded="false" class="min-w-48 flex-1 border border-slate-300 bg-white dark:border-slate-600" placeholder="Buscá por nombre o escaneá código"><button id="abrir-camara" type="button" class="rounded border border-purple-500 px-3 text-purple-700 dark:text-purple-300">Cámara</button></div>
+      <div id="control-sugerencias" role="listbox" class="mt-1 hidden max-h-48 overflow-y-auto rounded border border-slate-200 bg-white dark:border-slate-600 dark:bg-slate-800"></div>
+    </div>
+    <div class="mt-2 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+      <label>Cantidad<input name="cantidad" type="number" min="0.0001" step="any" value="1" class="mt-1 block w-full border border-slate-300 bg-white text-right dark:border-slate-600"></label>
+      <label>Lote<input name="cod_lote" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600" placeholder="Si corresponde"></label>
+      <label>Vencimiento lote<input name="vto_lote" type="date" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600"></label>
+      <label>Número de serie<input name="nro_serie" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600" placeholder="Una por unidad"></label>
+      <label>Vencimiento serie<input name="vto_serie" type="date" class="mt-1 block w-full border border-slate-300 bg-white dark:border-slate-600"></label>
+      <button class="self-end rounded bg-blue-700 px-4 py-2 text-white" style="background:#1d4ed8;color:#fff">Sumar lectura</button>
+    </div>
   </form>
-  <div id="control-sugerencias" role="listbox" class="mb-2 hidden max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white dark:border-slate-600 dark:bg-slate-800"></div>
-  <button id="abrir-camara" type="button" class="my-2 rounded border px-4 py-2">Escanear con cámara</button>
-  <div id="visor-camara" class="hidden rounded border p-2">
-    <video id="video-camara" autoplay playsinline class="w-full max-h-72"></video>
-    <button id="cerrar-camara" type="button" class="rounded border px-4 py-2">Cerrar cámara</button>
-  </div>
+  <div id="visor-camara" class="mb-2 hidden rounded border p-2"><video id="video-camara" autoplay playsinline class="max-h-72 w-full"></video><button id="cerrar-camara" type="button" class="rounded border px-3 py-1">Cerrar cámara</button></div>
   <p id="mensaje" role="status" aria-live="polite" class="my-3"></p>
   {% endif %}
-  <section class="sw-articles p-3">
+  <section class="sw-articles overflow-hidden p-3">
     <div class="flex items-center justify-between gap-2"><h2 class="sw-section-title">Artículos de la OC</h2><div role="group" aria-label="Vista de artículos" class="inline-flex rounded-lg border border-slate-300 p-0.5 text-xs dark:border-slate-600"><button id="control-lista" type="button" aria-pressed="true" class="rounded-md bg-purple-600 px-3 py-1.5 text-white">Lista</button><button id="control-galeria" type="button" aria-pressed="false" class="rounded-md px-3 py-1.5">Galería</button></div></div>
     <div id="control-galeria-panel" class="mb-3 hidden grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">{% for l in lineas %}<button type="button" class="sw-gallery-item flex items-center gap-3 rounded-lg border border-slate-200 p-2 text-left dark:border-slate-600" data-codigo="{{ l.NroCodBarraF|default:l.NroCodBarra|default:l.id_manual|default:l.IDArt }}" data-busqueda="{{ l.NombreArticulo|lower }} {{ l.IDArt }} {{ l.id_manual|lower }} {{ l.NroCodBarraF }} {{ l.NroCodBarra }}"><span class="sw-gallery-photo">{% if l.foto_url %}<img src="{{ l.foto_url }}" alt="{{ l.NombreArticulo }}" loading="lazy">{% else %}<span class="text-xs text-slate-500 dark:text-slate-300">Sin foto</span>{% endif %}</span><span class="min-w-0"><strong class="block text-sm">{{ l.NombreArticulo }}</strong><small class="block text-slate-500 dark:text-slate-300">#{{ l.IDArt }} · {{ l.id_manual }}</small><small class="block text-slate-500 dark:text-slate-300">Pendiente {{ l.pendiente }} · Leído {{ l.leido }}</small></span></button>{% endfor %}</div>
   <div id="control-tabla" class="overflow-x-auto">
@@ -118,37 +104,38 @@
   })();
   </script>
   {% if control.estado == 'En proceso' and puede_confirmar %}
-  <form method="post" action="{% url 'compras:control_entrada_confirmar' control.id %}" class="sw-context mt-5 space-y-3">
+  <form method="post" action="{% url 'compras:control_entrada_confirmar' control.id %}" class="sw-context mt-3 space-y-2">
     {% csrf_token %}
-    <h2 class="font-bold">Confirmar remito y actualizar stock</h2>
+    <div class="sw-section-head"><span>Confirmar remito y actualizar stock</span></div>
     <p class="text-sm">Podés cerrar una recepción parcial. Las unidades que faltan seguirán pendientes en la OC.</p>
-    <div class="flex flex-wrap gap-3">
-      <label class="flex-1 min-w-32">Punto de venta<input name="nro_suc" required inputmode="numeric" pattern="[0-9]+" class="w-full border rounded p-3" placeholder="0001"></label>
-      <label class="flex-1 min-w-32">Número de remito<input name="nro" required inputmode="numeric" pattern="[0-9]+" class="w-full border rounded p-3" placeholder="00000001"></label>
-      <label class="flex-1 min-w-48">Depósito receptor
-        <select name="id_deposito" required class="w-full border rounded p-3">
+    <div class="sw-remito-number-group">
+      <label class="sw-field-row sw-remito-suc">Nro. Suc.<input name="nro_suc" required inputmode="numeric" pattern="[0-9]+" class="w-full border rounded bg-white dark:border-slate-600" placeholder="0001"></label>
+      <label class="sw-field-row sw-remito-numero">Nro. remito<input name="nro" required inputmode="numeric" pattern="[0-9]+" class="w-full border rounded bg-white dark:border-slate-600" placeholder="00000001"></label>
+    </div>
+    <div class="sw-field-row mt-2">
+      <label for="deposito-receptor">Depósito receptor</label>
+        <select id="deposito-receptor" name="id_deposito" required class="w-full border rounded bg-white dark:border-slate-600">
           <option value="">Seleccioná...</option>
           {% for d in depositos %}{% if d.CodDeposito == control.deposito_oc %}<option value="{{ d.CodDeposito }}" selected>{{ d.NombreDeposito }}</option>{% endif %}{% endfor %}
         </select>
-      </label>
     </div>
-    <label class="block">Observaciones si faltan unidades
-      <textarea name="observaciones" class="w-full border rounded p-3" rows="2" placeholder="Explicá la recepción parcial"></textarea>
+    <label class="mt-2 block">Observaciones si faltan unidades
+      <textarea name="observaciones" class="w-full border rounded bg-white dark:border-slate-600" rows="2" placeholder="Explicá la recepción parcial"></textarea>
     </label>
-    <button type="submit" class="rounded bg-green-700 text-white px-5 py-3">Confirmar recepción</button>
+    <div class="sw-actionbar"><a href="{% url 'compras:control_entrada_lista' %}" class="rounded border border-slate-300 px-4 py-2 dark:border-slate-600">Volver</a><button type="submit" class="rounded bg-emerald-700 px-4 py-2 text-white" style="background:#047857;color:#fff">Confirmar recepción</button></div>
   </form>
   {% endif %}
-  <h2 class="font-bold mt-5">Últimas lecturas</h2>
+  <section class="sw-articles overflow-hidden p-3"><h2 class="sw-section-title">Últimas lecturas</h2>
   <div class="space-y-2">
     {% for l in lecturas %}
-    <form class="deshacer p-2 border rounded flex justify-between gap-2" method="post">
+    <form class="deshacer flex flex-wrap justify-between gap-2 border-b border-slate-200 p-2 dark:border-slate-700" method="post">
       {% csrf_token %}<input type="hidden" name="accion" value="deshacer">
       <input type="hidden" name="id_lectura" value="{{ l.id }}">
       <span>{{ l.codigo }} · {{ l.unidades }} unidades · {{ l.presentacion }}{% if l.cod_lote %} · lote {{ l.cod_lote }}{% endif %}{% if l.nro_serie %} · serie {{ l.nro_serie }}{% endif %} · usuario {{ l.id_usuario }} · {{ l.fecha|date:"d/m/Y H:i" }}</span>
       {% if control.estado == 'En proceso' %}<button class="text-red-700 underline">Deshacer</button>{% endif %}
     </form>
     {% endfor %}
-  </div>
+  </div></section>
   {% if control.estado == 'En proceso' %}
   <script>
     const scanForm = document.getElementById('lectura');

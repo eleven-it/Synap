@@ -1,18 +1,12 @@
 {% extends "base_app.html" %}
-{% load i18n %}
-{% block title %}Consultas y Anulaciones | Stock | Synap{% endblock %}
+{% load i18n static %}
+{% block title %}Consultas y Anulaciones | Stock | Synap</main>
+{% endblock %}
 {% block content %}
-<nav class="mb-4 text-sm text-gray-600 dark:text-gray-400" aria-label="Breadcrumb">
-  <a href="{% url 'core:dashboard' %}" class="hover:underline">Inicio</a>
-  <span class="mx-1">/</span>
-  <span>Stock</span>
-  <span class="mx-1">/</span>
-  <span class="text-gray-900 dark:text-gray-100">Consultas y Anulaciones</span>
-</nav>
-<h1 class="text-2xl font-semibold text-gray-900 dark:text-white mb-6">Consultas y Anulaciones</h1>
-
-<form method="get" action="{% url 'stock:visualiza_movimientos' %}" id="form-visualiza-movimientos" class="mb-6 p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm">
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
+<main class="sw-page"><header class="sw-hero"><div><h1>Consultas y anulaciones</h1><p class="text-xs">Movimientos de stock registrados</p></div><a href="{% url 'stock:alta_movimiento' %}" class="text-sky-200 underline">Nuevo movimiento</a></header>
+<form method="get" action="{% url 'stock:visualiza_movimientos' %}" id="form-visualiza-movimientos" class="sw-context">
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 items-end">
     <div>
       <label for="fecha_desde" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Fecha desde</label>
       <input type="date" name="fecha_desde" id="fecha_desde" value="{{ filtros.fecha_desde }}"
@@ -59,7 +53,7 @@
 
 {% if movimientos %}
 {{ movimientos|json_script:"stock-movimientos-data" }}
-<div id="stock-movimientos-wrapper" class="mb-4" data-url-detalle="{% url 'stock:detalle_movimiento' codigo_movimiento=0 %}" data-url-pdf="{% url 'stock:movimiento_pdf' codigo_movimiento=0 %}">
+<div id="stock-movimientos-wrapper" class="sw-articles mb-4 p-3" data-url-detalle="{% url 'stock:detalle_movimiento' codigo_movimiento=0 %}" data-url-pdf="{% url 'stock:movimiento_pdf' codigo_movimiento=0 %}">
   <div class="mb-4">
     <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Agrupar por</label>
     <div class="relative overflow-visible">
@@ -112,7 +106,7 @@
 </div>
 <p class="mt-2 text-sm text-gray-500 dark:text-gray-400" id="stock-movimientos-count">{{ movimientos|length }} movimiento{{ movimientos|length|pluralize }} encontrado{{ movimientos|length|pluralize:"s" }}.</p>
 {% else %}
-<div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-8 text-center">
+<div class="sw-articles sw-empty">
   <p class="text-gray-600 dark:text-gray-400">No hay movimientos que coincidan con los filtros. Ajuste criterios o <a href="{% url 'stock:visualiza_movimientos' %}" class="text-indigo-600 hover:underline">limpie los filtros</a>.</p>
 </div>
 {% endif %}

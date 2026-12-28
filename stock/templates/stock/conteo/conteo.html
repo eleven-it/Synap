@@ -4,17 +4,18 @@
 {% block title %}Conteo · Campaña {{ campana.id_campana }} · Synap{% endblock %}
 
 {% block content %}
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="{% static 'js/inv_fisico_offline.js' %}?v=inv3"></script>
 
-<section class="mx-auto flex w-full min-w-0 max-w-none flex-col px-3 py-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pb-32"
+<section class="sw-page mx-auto flex w-full min-w-0 max-w-none flex-col px-3 py-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 2xl:px-12 pb-32"
          x-data="conteoInvFisico()"
          x-init="init()"
          @online.window="onOnline()"
          @offline.window="onOffline()">
 
     {# Cabecera canónica — mismo patrón que /stock/inventario/ y crear campaña #}
-    <div class="mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 shadow-md sm:px-4">
+    <div class="sw-hero mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 shadow-md sm:px-4">
         <header class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div class="min-w-0 flex-1">
                 <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Stock · Inventario físico · Conteo</p>

@@ -5,6 +5,7 @@
 <script type="module" src="{% static 'stock/js/filtro_marcas_tags.mjs' %}"></script>
 {% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{% static 'stock/stock_workflow.css' %}">
 {% include "partials/synap_post_loading_modal.html" %}
 {# Modal de espera si la carga inicial (HTML/SQL) supera 2 s #}
 <script>
@@ -33,10 +34,10 @@
 })();
 </script>
 {# Layout viewport: filtros fijos; solo el cuerpo de la tabla hace scroll #}
-<div class="mx-auto flex h-[calc(100dvh-3.5rem)] w-full min-h-0 min-w-0 max-w-none flex-col px-3 pt-3 sm:px-4 md:h-[calc(100dvh-4rem)] md:px-6 lg:px-8 xl:px-10 2xl:px-12"
+<div class="sw-page mx-auto flex h-[calc(100dvh-3.5rem)] w-full min-h-0 min-w-0 max-w-none flex-col px-3 pt-3 sm:px-4 md:h-[calc(100dvh-4rem)] md:px-6 lg:px-8 xl:px-10 2xl:px-12"
      x-data="stockInventarioHub()" x-init="init()">
   {# Cabecera compacta — mismo patrón que Ingreso Mov. Stock #}
-  <div class="mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 shadow-md sm:px-4">
+  <div class="sw-hero mb-3 flex-shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 shadow-md sm:px-4">
     <header class="flex flex-wrap items-center gap-x-3 gap-y-2">
       <div class="min-w-0 flex-1">
         <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Stock · Inventario</p>
