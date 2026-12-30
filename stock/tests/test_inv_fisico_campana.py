@@ -78,7 +78,12 @@ class TiposArtFabElegiblesTest(SimpleTestCase):
         self.assertIn("a.tipo_art_fab", sql)
         self.assertIn("Terminado", params)
         self.assertIn("Fabricado", params)
-        self.assertNotIn("Fabricado 2da", params)
+        # Fabricado 2da solo entra en depósitos de 2da selección
+        self.assertEqual(params.count("Fabricado 2da"), 1)
+        self.assertGreater(params.index("Fabricado 2da"), params.index("2daSeleccion"))
+        for deposito in ("Terminado", "Produccion", "SemiElaborado"):
+            _, otros = svc._sql_filtro_articulos_deposito_inventario(deposito)
+            self.assertNotIn("Fabricado 2da", otros)
 
 
 class CalcularDiferenciaTest(SimpleTestCase):

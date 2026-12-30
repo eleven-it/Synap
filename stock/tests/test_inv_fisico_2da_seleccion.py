@@ -57,7 +57,7 @@ class _BaseSqlite(SimpleTestCase):
             (13, "Terminado"),      # Terminado sin saldo en dep 4
             (14, "Tercero"),        # Tercero sin saldo en dep 4
             (15, "Tercero"),        # Tercero con saldo en dep 6
-            (16, "Fabricado 2da"),  # tipo legacy, sin saldo
+            (16, "Fabricado 2da"),  # pack de 2da, sin saldo
             (17, "Insumo"),         # sin saldo
         ]
         for id_art, tipo in articulos:
@@ -179,7 +179,7 @@ class FiltroSqlSegundaSeleccionTest(SimpleTestCase):
         self.assertIn("tipo_art_fab", sql)
         self.assertIn("sd.saldo", sql)
         self.assertIn("<> 0", sql)
-        self.assertEqual(params, ["Fabricado"])
+        self.assertEqual(params, ["Fabricado", "Fabricado 2da", "Terminado", "Tercero", "% 2da"])
 
     def test_otros_depositos_sin_cambios(self):
         for tipo, esperado in (
@@ -195,7 +195,7 @@ class FiltroSqlSegundaSeleccionTest(SimpleTestCase):
         sql, params = svc._sql_filtro_art_por_ambito_deposito("a", "dep")
         self.assertIn("l.saldo_snapshot", sql)
         self.assertIn("2daSeleccion", params)
-        self.assertEqual(params.count("Terminado"), 2)  # depósito Terminado + tipo artículo
+        self.assertEqual(params.count("Terminado"), 3)  # depósito Terminado + tipo artículo + pack 2da
 
 
 class CampanaSegundaSeleccionTest(_BaseSqlite):
@@ -219,9 +219,9 @@ class CampanaSegundaSeleccionTest(_BaseSqlite):
         self.assertNotIn(13, arts)
         self.assertNotIn(14, arts)
         self.assertNotIn(15, arts)
-        self.assertNotIn(16, arts)
+        self.assertIn(16, arts)
         self.assertNotIn(17, arts)
-        self.assertEqual(arts, {10, 11, 12})
+        self.assertEqual(arts, {10, 11, 12, 16})
 
     def test_deposito_terminado_sin_cambios(self):
         cid = self._crear([6])
@@ -243,7 +243,7 @@ class CampanaSegundaSeleccionTest(_BaseSqlite):
             ok2, reg = svc.listar_conteos_registrados_ciego("emp", cid, 4, 10)
         self.assertTrue(ok, data)
         ids = {a["id_articulo"] for a in data["articulos"]}
-        self.assertEqual(ids, {10, 11, 12})
+        self.assertEqual(ids, {10, 11, 12, 16})
         self.assertTrue(ok2, reg)
 
     def test_catalogo_contador_terminado_sin_cambios(self):
@@ -306,7 +306,7 @@ class CampanaSegundaSeleccionTest(_BaseSqlite):
         with self._patch_cursor():
             lineas = svc._query_lineas_analizador(self._cursor(), cid)
         por_art = {l["id_articulo"]: l for l in lineas}
-        self.assertEqual(set(por_art), {10, 11, 12})
+        self.assertEqual(set(por_art), {10, 11, 12, 16})
         self.assertEqual(por_art[10]["diferencia"], Decimal("-7"))
         self.assertEqual(por_art[11]["diferencia"], Decimal("7"))
 
@@ -351,3 +351,159 @@ class CampanaSegundaSeleccionTest(_BaseSqlite):
         cid = self._crear([6])
         lineas = svc._query_lineas_analizador(self._cursor(), cid)
         self.assertEqual({l["id_articulo"] for l in lineas}, {12, 13, 14, 15})
+
+class PacksSegundaSeleccionTest(_BaseSqlite):
+    """Packs de 2da con saldo 0: se pueden contar y se autorizan en packs."""
+
+    def setUp(self):
+        super().setUp()
+        adicionales = [
+            (20, "Fabricado 2da", "883765-00 T5 Puma Lifestyle 3P 2da"),
+            (21, "Terminado", "938020-00 T4 Puma Women Heart 2P 2da"),
+            (22, "Tercero", "37453-M001 L Levis BW Boxer Negro 2U 2da"),
+            (23, "Terminado", "906978-13 T4 Puma Unisex Quarter Plain 3P"),
+            (24, "Terminado", "3120-00 T4 Reef Invisible Sneaker 3P 2DA  "),
+            (25, "Terminado", "Puma 2daOpción 3P"),
+            (26, "Terminado", "Puma 3P2da"),
+            (27, "Terminado", None),
+            (28, "Insumo", "Bolsa de empaque 2da"),
+            (29, "Terminado", "Puma 2da referencia intermedia 3P"),
+        ]
+        for id_art, tipo, nombre in adicionales:
+            self.db.execute(
+                "INSERT INTO articulo VALUES (?, ?, ?, '', '', ?, 1)",
+                [id_art, f"C{id_art}", nombre, tipo],
+            )
+            for dep in (1, 3, 4, 6):
+                self.db.execute(
+                    "INSERT INTO stock_deposito VALUES (?, ?, 0)", [id_art, dep]
+                )
+
+    def _catalogos(self, cid, dep):
+        campana = self._campana_dict(cid)
+        with self._patch_cursor(), patch(
+            "stock.services.inventario_fisico.obtener_campana", return_value=campana
+        ):
+            ok, data = svc.prefetch_catalogo_ciego("emp", cid, dep, 10)
+            ok2, reg = svc.listar_conteos_registrados_ciego("emp", cid, dep, 10)
+        self.assertTrue(ok, data)
+        self.assertTrue(ok2, reg)
+        return (
+            {a["id_articulo"] for a in data["articulos"]},
+            {c["id_articulo"] for c in reg["contados"]},
+        )
+
+    def test_packs_2da_con_saldo_cero_entran_sin_inflar(self):
+        cid = self._crear([4])
+        lineas = self._lineas(cid, 4)
+        esperado = {10, 11, 12, 16, 20, 21, 22, 24}
+        self.assertEqual({a for a, _ in lineas}, esperado)
+        for id_art in (16, 20, 21, 22, 24):
+            self.assertEqual(lineas[(id_art, 4)], Decimal("0"))
+        # Terminado y Tercero que no son de 2da, sin saldo, siguen afuera
+        for id_art in (13, 14, 15, 23, 25, 26, 27, 28, 29):
+            self.assertNotIn((id_art, 4), lineas)
+        catalogo, _ = self._catalogos(cid, 4)
+        self.assertEqual(catalogo, esperado)
+        analizador = svc._query_lineas_analizador(self._cursor(), cid)
+        self.assertEqual({l["id_articulo"] for l in analizador}, esperado)
+
+    def test_conteo_packs_y_pares_sueltos_autoriza_en_unidad_del_articulo(self):
+        cid = self._crear([4])
+        campana = self._campana_dict(cid)
+        conteos = {20: "5", 21: "3", 22: "2", 11: "7", 10: "113"}
+        eventos = [
+            {
+                "client_event_id": f"pack-{id_art}",
+                "id_articulo": id_art,
+                "id_deposito": 4,
+                "cantidad": cantidad,
+                "client_ts": "2027-01-04 10:00:00",
+            }
+            for id_art, cantidad in conteos.items()
+        ]
+        eventos.append(
+            {
+                "client_event_id": "fuera-23",
+                "id_articulo": 23,
+                "id_deposito": 4,
+                "cantidad": "1",
+                "client_ts": "2027-01-04 10:01:00",
+            }
+        )
+        with self._patch_cursor(), patch(
+            "stock.services.inventario_fisico.obtener_campana", return_value=campana
+        ):
+            resp = svc.sync_eventos("emp", cid, eventos, id_usuario=10)
+        self.assertEqual(len(resp["aceptados"]), 5)
+        self.assertEqual(len(resp["rechazados"]), 1)
+        self.assertEqual(resp["rechazados"][0]["client_event_id"], "fuera-23")
+
+        _, registrados = self._catalogos(cid, 4)
+        self.assertEqual(registrados, set(conteos))
+
+        revision = self._campana_dict(cid, estado=svc.ESTADO_EN_REVISION)
+        alta = MagicMock(return_value=(True, Decimal("9002"), "00012346", None, None))
+        with self._patch_cursor(), patch(
+            "stock.services.inventario_fisico.obtener_campana", return_value=revision
+        ), patch(
+            "stock.services.inventario_fisico.contar_conflictos_sync", return_value=0
+        ), patch(
+            "stock.services.inventario_fisico.recalcular_ajuste_post_snapshot",
+            return_value=(True, {}),
+        ), patch(
+            "stock.services.inventario_fisico.transicionar_campana",
+            return_value=(True, {}),
+        ), patch("core.services.administranet_stock.alta_movimiento", alta):
+            ok, res = svc.autorizar_y_aplicar_campana(
+                "emp", cid, id_usuario=9, id_puesto=1, pendientes_cliente=0
+            )
+        self.assertTrue(ok, res)
+        self.assertEqual(res["lineas_ajustadas"], 5)
+
+        sobrantes = {}
+        faltantes = {}
+        for call in alta.call_args_list:
+            cab = call.kwargs["cabecera"]
+            self.assertEqual(cab["deposito_origen"], 4)
+            self.assertEqual(cab["deposito_destino"], 4)
+            for rng in call.kwargs["renglones"]:
+                self.assertEqual(rng["CodDeposito"], 4)
+                # Sin presentación alternativa: alta_movimiento usa la unidad base.
+                self.assertNotIn("tipo_unidad", rng)
+                if cab["motivo_movimiento"] == svc.MOTIVO_SOBRANTE:
+                    sobrantes[rng["IDArt"]] = Decimal(str(rng["entrada"]))
+                    self.assertEqual(Decimal(str(rng["Cantidad"])), sobrantes[rng["IDArt"]])
+                else:
+                    self.assertEqual(cab["motivo_movimiento"], svc.MOTIVO_FALTANTE)
+                    faltantes[rng["IDArt"]] = Decimal(str(rng["salida"]))
+        # 5 packs de 3P siguen siendo 5 packs; 3 packs de 2P siguen siendo 3.
+        # Los Fabricado quedan en pares.
+        self.assertEqual(
+            sobrantes,
+            {20: Decimal("5"), 21: Decimal("3"), 22: Decimal("2"), 11: Decimal("7")},
+        )
+        self.assertEqual(faltantes, {10: Decimal("7")})
+
+    def test_packs_2da_no_cambian_otros_depositos(self):
+        cid6 = self._crear([6])
+        terminados = {12, 13, 14, 15, 21, 22, 23, 24, 25, 26, 27, 29}
+        self.assertEqual({a for a, _ in self._lineas(cid6, 6)}, terminados)
+        catalogo, _ = self._catalogos(cid6, 6)
+        self.assertEqual(catalogo, terminados)
+        analizador = svc._query_lineas_analizador(self._cursor(), cid6)
+        self.assertEqual({l["id_articulo"] for l in analizador}, terminados)
+
+        cid = self._crear([1, 3])
+        for dep in (1, 3):
+            self.assertEqual({a for a, _ in self._lineas(cid, dep)}, {10, 11})
+            catalogo, _ = self._catalogos(cid, dep)
+            self.assertEqual(catalogo, {10, 11})
+
+    def test_campana_mixta_terminado_y_2da_aplica_filtro_por_deposito(self):
+        cid = self._crear([4, 6])
+        analizador = svc._query_lineas_analizador(self._cursor(), cid)
+        dep4 = {l["id_articulo"] for l in analizador if l["id_deposito"] == 4}
+        dep6 = {l["id_articulo"] for l in analizador if l["id_deposito"] == 6}
+        self.assertEqual(dep4, {10, 11, 12, 16, 20, 21, 22, 24})
+        self.assertEqual(dep6, {12, 13, 14, 15, 21, 22, 23, 24, 25, 26, 27, 29})
