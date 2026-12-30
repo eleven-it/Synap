@@ -7,8 +7,11 @@ Módulo de **inventario físico / conteo ciego** migrado desde `Inventario.frm` 
 - Campañas mensuales en depósitos MPR elegibles: `Terminado`, `2daSeleccion`, `Produccion`, `SemiElaborado` (con `suma_stock='Si'`, no anulados).
 - **Una campaña = un ámbito:** no se pueden mezclar depósitos de terminados y fabricados. Si el usuario selecciona ambos, `crear_campana` falla con mensaje claro en español.
 - Artículos por ámbito de depósito:
-  - **Terminados** (`Terminado`, `2daSeleccion`): `articulo.tipo_art_fab` ∈ **`Terminado`**, **`Tercero`**.
+  - **Terminado** (`Terminado`): `articulo.tipo_art_fab` ∈ **`Terminado`**, **`Tercero`**.
+  - **2da selección** (`2daSeleccion`): artículos **`Fabricado`** (la segunda se guarda con el mismo artículo que la primera, en **pares sueltos**), incluidos los de saldo 0 para poder contar segunda encontrada sin saldo en sistema, más cualquier otro tipo con saldo distinto de 0 en ese depósito (p. ej. un `Terminado` cargado como stock inicial). Los `Terminado`/`Tercero` sin saldo no entran, para no inflar la campaña.
   - **Fabricados** (`Produccion`, `SemiElaborado`): `articulo.tipo_art_fab` = **`Fabricado`**.
+- El filtro está centralizado en `_sql_filtro_articulos_deposito_inventario` (foto inicial, catálogo y registro del contador) y su equivalente por depósito `_sql_filtro_art_por_ambito_deposito` (analizador, export y autorización). Las cantidades de conteo y los Sobrante/Faltante MSTOCK se registran en la unidad de `stock_deposito.saldo` (pares), sin conversión a docenas.
+- Las campañas ya creadas no recalculan su foto inicial: después de desplegar este criterio hay que **crear una campaña nueva** sobre el depósito 2da selección.
 - Excluye `Fabricado 2da`, vacíos y tipos fuera del ámbito del depósito.
 - Conteo ciego offline-first (PWA Nivel A) con sync idempotente.
 - Analizador supervisor con diferencia `contado − snapshot` (columna UI **Disponible**, campo interno `saldo_snapshot`) y **ajuste post-snapshot** (ver sección siguiente).
