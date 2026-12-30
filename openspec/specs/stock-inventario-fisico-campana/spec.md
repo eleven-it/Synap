@@ -60,6 +60,23 @@ El snapshot y el catálogo de conteo MUST incluir solo artículos con `articulo.
 - **WHEN** el supervisor crea una campaña sobre ese depósito
 - **THEN** se genera línea de campaña para ese artículo con su `saldo_snapshot`
 
+#### Scenario: 2da selección incluye Fabricado
+
+- **GIVEN** un depósito `2daSeleccion` donde la segunda vive como artículos `tipo_art_fab=Fabricado` (pares sueltos)
+- **WHEN** el supervisor crea una campaña sobre ese depósito
+- **THEN** se generan líneas para los artículos `Fabricado` (también con saldo 0) y para cualquier otro tipo con saldo distinto de 0 en ese depósito
+- **AND** los artículos `Terminado`/`Tercero` con saldo 0 en ese depósito MUST NOT generar línea
+- **AND** los packs de 2da (`Fabricado 2da`, o `Terminado`/`Tercero` cuyo nombre termina en « 2da») con saldo 0 MUST NOT generar línea
+- **AND** el conteo y los Sobrante/Faltante al autorizar se expresan en pares sobre ese depósito
+
+#### Scenario: Packs de 2da se cuentan en Terminado
+
+- **GIVEN** un depósito `Terminado` con packs de 2da de tipo `Fabricado 2da`, `Terminado` o `Tercero`, aunque tengan saldo 0
+- **WHEN** el supervisor crea una campaña sobre ese depósito
+- **THEN** se generan líneas para todos esos packs
+- **AND** MUST NOT generar líneas para artículos `Fabricado` en ese depósito
+- **AND** el conteo y los Sobrante/Faltante al autorizar se expresan en cantidad de packs sobre ese depósito
+
 #### Scenario: Fabricado excluido del snapshot
 
 - **GIVEN** un artículo `tipo_art_fab=Fabricado` con saldo en el depósito de la campaña

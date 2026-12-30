@@ -7,9 +7,13 @@ Módulo de **inventario físico / conteo ciego** migrado desde `Inventario.frm` 
 - Campañas mensuales en depósitos MPR elegibles: `Terminado`, `2daSeleccion`, `Produccion`, `SemiElaborado` (con `suma_stock='Si'`, no anulados).
 - **Una campaña = un ámbito:** no se pueden mezclar depósitos de terminados y fabricados. Si el usuario selecciona ambos, `crear_campana` falla con mensaje claro en español.
 - Artículos por ámbito de depósito:
-  - **Terminados** (`Terminado`, `2daSeleccion`): `articulo.tipo_art_fab` ∈ **`Terminado`**, **`Tercero`**.
+  - **Terminado** (`Terminado`): `articulo.tipo_art_fab` ∈ **`Terminado`**, **`Tercero`**, **`Fabricado 2da`**, aunque tengan saldo 0. Al armarse, los packs de 2da salen del depósito 4 y quedan en Terminado (depósito 6), por lo que se cuentan en la campaña de Terminado. Los packs de 2da de tipo `Terminado`/`Tercero` entran por su tipo; no hace falta identificarlos por el nombre. No se agregan artículos `Fabricado`.
+  - **2da selección** (`2daSeleccion`): artículos **`Fabricado`** (**pares sueltos** de segunda, con el mismo artículo que la primera), incluidos los de saldo 0 para poder contar segunda encontrada sin saldo en sistema, más cualquier otro tipo con saldo distinto de 0 en ese depósito (p. ej. un `Terminado` cargado como stock inicial). Los packs de 2da sin saldo no entran; se cuentan en la campaña de Terminado.
   - **Fabricados** (`Produccion`, `SemiElaborado`): `articulo.tipo_art_fab` = **`Fabricado`**.
-- Excluye `Fabricado 2da`, vacíos y tipos fuera del ámbito del depósito.
+- El filtro está centralizado en `_sql_filtro_articulos_deposito_inventario` (foto inicial, catálogo y registro del contador); `_sql_filtro_art_por_ambito_deposito` (analizador, export y autorización) usa el mismo filtro.
+- Las campañas ya creadas no recalculan su foto inicial: después de desplegar este criterio hay que **crear una campaña nueva** sobre el depósito 2da selección.
+- **Unidades:** en Segunda selección, los pares sueltos se cuentan en **pares** (docenas × 12 + pares sueltos). En Terminado, los packs de 2da se cuentan en **cantidad de packs**: por ejemplo, 5 packs de 3P = 5, no 15. Los Sobrante/Faltante MSTOCK se generan en esa misma unidad y en el depósito contado.
+- Excluye `Fabricado 2da` fuera de los depósitos Terminado (salvo que tenga saldo en 2da selección), vacíos y tipos fuera del ámbito del depósito.
 - Conteo ciego offline-first (PWA Nivel A) con sync idempotente.
 - Analizador supervisor con diferencia `contado − snapshot` (columna UI **Disponible**, campo interno `saldo_snapshot`) y **ajuste post-snapshot** (ver sección siguiente).
 - **Ajuste post-snapshot (implementado):** en líneas **contadas**, el gap usa solo movimientos entre snapshot y el **momento del conteo** (`t_conteo`); MSTOCK usa **Diferencia real**. Los movimientos posteriores al conteo (B) no entran en la fórmula. Detalle en la sección siguiente y en [`PLAN_AJUSTE_POST_SNAPSHOT_INVENTARIO_FISICO.md`](PLAN_AJUSTE_POST_SNAPSHOT_INVENTARIO_FISICO.md).

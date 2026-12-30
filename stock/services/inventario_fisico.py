@@ -160,23 +160,89 @@ def _sql_filtro_tipo_art_fab(alias: str = "a") -> Tuple[str, List[Any]]:
     return _sql_filtro_tipo_art_fab_para_tipos(TIPOS_ART_FAB_ELEGIBLES, alias)
 
 
+TIPO_MPR_2DA_SELECCION = "2daSeleccion"
+TIPO_MPR_TERMINADO = "Terminado"
+# La segunda suelta se guarda con el mismo artículo Fabricado (pares sueltos)
+# en el depósito 2daSeleccion. Los packs armados de 2da quedan en Terminado.
+TIPO_ART_FAB_SEGUNDA_SELECCION = "Fabricado"
+TIPO_ART_FAB_PACK_SEGUNDA_SELECCION = "Fabricado 2da"
+
+
+def es_deposito_segunda_seleccion(tipo_mpr: Any) -> bool:
+    return str_or_default(tipo_mpr, "").strip() == TIPO_MPR_2DA_SELECCION
+
+
+def _sql_filtro_articulos_deposito_inventario(
+    tipo_mpr: Any,
+    art_alias: str = "a",
+    saldo_expr: str = "sd.saldo",
+) -> Tuple[str, List[Any]]:
+    """Filtro único de artículos de campaña según el tipo_mpr del depósito.
+
+    - 2da selección: artículos ``Fabricado`` (ahí vive la segunda, en pares),
+      incluidos los de saldo 0 para poder contar segunda encontrada sin saldo,
+      más cualquier otro tipo con saldo distinto de 0 en ese depósito (p. ej. un
+      Terminado cargado como stock inicial). Los packs de 2da sin saldo no
+      entran: al armarlos quedan en Terminado.
+    - Terminado: artículos ``Terminado`` y ``Tercero`` (incluidos los packs de
+      2da de esos tipos), más los packs ``Fabricado 2da``, aunque no tengan saldo.
+    - Resto de depósitos: tipos de artículo del ámbito (sin cambios).
+
+    ``saldo_expr`` es la columna de saldo del depósito: ``sd.saldo`` en la foto
+    inicial y ``l.saldo_snapshot`` en catálogo/registro del contador.
+    """
+    if es_deposito_segunda_seleccion(tipo_mpr):
+        return (
+            f"(COALESCE(TRIM({art_alias}.tipo_art_fab), '') = %s "
+            f"OR COALESCE({saldo_expr}, 0) <> 0)",
+            [TIPO_ART_FAB_SEGUNDA_SELECCION],
+        )
+    if str_or_default(tipo_mpr, "").strip() == TIPO_MPR_TERMINADO:
+        terminados = tipos_art_fab_para_ambito(AMBITO_TERMINADOS)
+        return _sql_filtro_tipo_art_fab_para_tipos(
+            [*sorted(terminados), TIPO_ART_FAB_PACK_SEGUNDA_SELECCION], art_alias
+        )
+    return _sql_filtro_tipo_art_fab_para_tipos(
+        tipos_art_fab_para_tipo_mpr(tipo_mpr), art_alias
+    )
+
+
 def _sql_filtro_art_por_ambito_deposito(
     art_alias: str = "a",
     dep_alias: str = "dep",
+    saldo_expr: str = "l.saldo_snapshot",
 ) -> Tuple[str, List[Any]]:
-    """Filtra artículos según el tipo_mpr del depósito de la línea (JOIN requerido)."""
+    """Filtra artículos según el tipo_mpr del depósito de la línea (JOIN requerido).
+
+    Misma regla que ``_sql_filtro_articulos_deposito_inventario``, expresada por
+    depósito para consultas que mezclan líneas de varios depósitos (analizador).
+    """
     condiciones: List[str] = []
     params: List[Any] = []
     for ambito, tipos_mpr in TIPOS_MPR_POR_AMBITO.items():
-        tipos_art = TIPOS_ART_FAB_POR_AMBITO[ambito]
-        ph_mpr = ",".join(["%s"] * len(tipos_mpr))
-        ph_art = ",".join(["%s"] * len(tipos_art))
-        condiciones.append(
-            f"(TRIM(COALESCE({dep_alias}.tipo_mpr, '')) IN ({ph_mpr}) "
-            f"AND COALESCE(TRIM({art_alias}.tipo_art_fab), '') IN ({ph_art}))"
+        tipos_mpr_ambito = sorted(
+            t for t in tipos_mpr
+            if t not in (TIPO_MPR_2DA_SELECCION, TIPO_MPR_TERMINADO)
         )
-        params.extend(tipos_mpr)
-        params.extend(tipos_art)
+        if tipos_mpr_ambito:
+            tipos_art = TIPOS_ART_FAB_POR_AMBITO[ambito]
+            ph_mpr = ",".join(["%s"] * len(tipos_mpr_ambito))
+            ph_art = ",".join(["%s"] * len(tipos_art))
+            condiciones.append(
+                f"(TRIM(COALESCE({dep_alias}.tipo_mpr, '')) IN ({ph_mpr}) "
+                f"AND COALESCE(TRIM({art_alias}.tipo_art_fab), '') IN ({ph_art}))"
+            )
+            params.extend(tipos_mpr_ambito)
+            params.extend(tipos_art)
+    for tipo_dep in (TIPO_MPR_TERMINADO, TIPO_MPR_2DA_SELECCION):
+        filtro, params_filtro = _sql_filtro_articulos_deposito_inventario(
+            tipo_dep, art_alias, saldo_expr
+        )
+        condiciones.append(
+            f"(TRIM(COALESCE({dep_alias}.tipo_mpr, '')) = %s AND {filtro})"
+        )
+        params.append(tipo_dep)
+        params.extend(params_filtro)
     return f"({' OR '.join(condiciones)})", params
 
 
@@ -1184,8 +1250,9 @@ def crear_campana(
             }
             for did in dep_ids:
                 dep_info = depositos_por_id.get(did) or {}
-                tipos_art = tipos_art_fab_para_tipo_mpr(dep_info.get("tipo_mpr"))
-                filtro_dep, params_dep = _sql_filtro_tipo_art_fab_para_tipos(tipos_art, "a")
+                filtro_dep, params_dep = _sql_filtro_articulos_deposito_inventario(
+                    dep_info.get("tipo_mpr"), "a", "sd.saldo"
+                )
                 cursor.execute(
                     f"SELECT sd.id_articulo, COALESCE(sd.saldo, 0) AS saldo "
                     f"FROM `{tsd}` sd "
@@ -1323,10 +1390,11 @@ def prefetch_catalogo_ciego(
                 return False, {"error": "Tabla articulo no encontrada."}
             ta = tbl_art.replace("`", "``")
             dep_row = _fetch_deposito(cursor, dep)
-            tipos_art = tipos_art_fab_para_tipo_mpr(
-                dep_row.get("tipo_mpr") if dep_row else None
+            filtro_art, params_art = _sql_filtro_articulos_deposito_inventario(
+                dep_row.get("tipo_mpr") if dep_row else None,
+                "a",
+                "l.saldo_snapshot",
             )
-            filtro_art, params_art = _sql_filtro_tipo_art_fab_para_tipos(tipos_art, "a")
             cursor.execute(
                 f"SELECT l.id_articulo, "
                 f"COALESCE(a.id_manual, '-') AS codigo, "
@@ -1391,10 +1459,11 @@ def listar_conteos_registrados_ciego(
                 return False, {"error": "Tabla articulo no encontrada."}
             ta = tbl_art.replace("`", "``")
             dep_row = _fetch_deposito(cursor, dep)
-            tipos_art = tipos_art_fab_para_tipo_mpr(
-                dep_row.get("tipo_mpr") if dep_row else None
+            filtro_art, params_art = _sql_filtro_articulos_deposito_inventario(
+                dep_row.get("tipo_mpr") if dep_row else None,
+                "a",
+                "l.saldo_snapshot",
             )
-            filtro_art, params_art = _sql_filtro_tipo_art_fab_para_tipos(tipos_art, "a")
             cursor.execute(
                 f"SELECT l.id_articulo, "
                 f"COALESCE(a.id_manual, '-') AS codigo, "
