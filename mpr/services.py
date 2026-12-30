@@ -10145,8 +10145,13 @@ def ejecutar_reclasificacion(
 
 TIPO_ART_FAB_PACK_ARMADO_SURTIDO = "Fabricado 2da"
 
-
-TIPO_ART_FAB_PACK_ARMADO_SURTIDO = "Fabricado 2da"
+# Packs de 2da que no están tipificados como «Fabricado 2da»: en BestSox hay packs
+# «… 2da» cargados como Terminado (42) y Tercero (14). Se reconocen por el sufijo
+# «2da» del nombre, que en BestSox (30/12/2026) tienen exactamente los 76 packs de
+# segunda y ningún otro artículo.
+TIPOS_ART_FAB_PACK_2DA_POR_NOMBRE = ("Terminado", "Tercero")
+_RE_NOMBRE_PACK_2DA = re.compile(r"(?:^|\s)2da\s*$", re.IGNORECASE)
+_RE_PRESENTACION_PACK = re.compile(r"(?:^|\s)(\d{1,2})\s*([PU])(?=\s|$)", re.IGNORECASE)
 LOTE_ARMADO_SURTIDO_MAX_ITEMS = 20
 
 
@@ -10376,8 +10381,11 @@ def validar_reglas_lote_armado(
             id_pack = to_int_or_none(item.get("id_articulo_pack"))
             if id_pack and not articulo_habilitado_armado_surtido(be, int(id_pack)):
                 return False, (
-                    f"El pack seleccionado no tiene tipo_art_fab '{TIPO_ART_FAB_PACK_ARMADO_SURTIDO}'."
+                    "El pack seleccionado no es un pack de 2da (Fabricado 2da, o Terminado/Tercero con nombre terminado en «2da»)."
                 )
+        ok_libre, err_libre = validar_composicion_libre_2da(be, armados)
+        if not ok_libre:
+            return False, err_libre
     return validar_reglas_lote_armado_surtido(
         armados,
         deposito_origen=deposito_origen,
@@ -10440,8 +10448,51 @@ def validar_datos_armado_surtido(
     return True, None
 
 
+def es_nombre_pack_2da(nombre: Any) -> bool:
+    """True si el nombre del artículo termina en «2da» (pack de segunda)."""
+    return bool(_RE_NOMBRE_PACK_2DA.search(str_or_default(nombre, "").strip()))
+
+
+def es_pack_armado_2da(tipo_art_fab: Any, nombre: Any) -> bool:
+    """
+    Elegibilidad de pack para Armado 2da.
+    - ``tipo_art_fab = 'Fabricado 2da'`` (criterio histórico), o
+    - ``tipo_art_fab`` Terminado/Tercero cuyo nombre termina en «2da».
+    """
+    tipo = str_or_default(tipo_art_fab, "").strip()
+    if tipo == TIPO_ART_FAB_PACK_ARMADO_SURTIDO:
+        return True
+    return tipo in TIPOS_ART_FAB_PACK_2DA_POR_NOMBRE and es_nombre_pack_2da(nombre)
+
+
+def presentacion_pares_pack(nombre: Any) -> Optional[int]:
+    """
+    Pares (o unidades) por pack deducidos del nombre: «… Su/Su 2P 2da» → 2,
+    «… 3P 2da» → 3, «… Surtido 1P 2da» → 1, «… Boxer Negro 2U 2da» → 2.
+    Devuelve None si no hay marca de presentación o hay varias distintas.
+    """
+    texto = str_or_default(nombre, "").strip()
+    texto = _RE_NOMBRE_PACK_2DA.sub("", texto).strip()
+    valores = {int(m.group(1)) for m in _RE_PRESENTACION_PACK.finditer(texto) if int(m.group(1)) > 0}
+    if len(valores) != 1:
+        return None
+    return valores.pop()
+
+
+def _sql_pack_armado_2da(alias: str = "a") -> str:
+    """Condición SQL de elegibilidad de pack 2da (ver ``es_pack_armado_2da``)."""
+    tipos = ", ".join(f"'{t}'" for t in TIPOS_ART_FAB_PACK_2DA_POR_NOMBRE)
+    return f"""(
+                  COALESCE(TRIM({alias}.tipo_art_fab), '') = '{TIPO_ART_FAB_PACK_ARMADO_SURTIDO}'
+                  OR (
+                    COALESCE(TRIM({alias}.tipo_art_fab), '') IN ({tipos})
+                    AND LOWER(TRIM(COALESCE({alias}.NombreArticulo, ''))) REGEXP '(^|[[:space:]])2da$'
+                  )
+              )"""
+
+
 def articulo_habilitado_armado_surtido(base_empresa: str, id_articulo: int) -> bool:
-    """True si el pack tiene articulo.tipo_art_fab = 'Fabricado 2da'."""
+    """True si el pack es elegible para Armado 2da (``es_pack_armado_2da``)."""
     id_art = to_int_or_none(id_articulo)
     if not (base_empresa or "").strip() or not id_art:
         return False
@@ -10452,13 +10503,13 @@ def articulo_habilitado_armado_surtido(base_empresa: str, id_articulo: int) -> b
                 return False
             cursor.execute(
                 f"""
-                SELECT IDArt
-                FROM {tbl}
-                WHERE IDArt = %s
-                  AND COALESCE(TRIM(tipo_art_fab), '') = %s
+                SELECT a.IDArt
+                FROM {tbl} a
+                WHERE a.IDArt = %s
+                  AND {_sql_pack_armado_2da('a')}
                 LIMIT 1
                 """,
-                [id_art, TIPO_ART_FAB_PACK_ARMADO_SURTIDO],
+                [id_art],
             )
             return cursor.fetchone() is not None
     except Exception as e:
@@ -10467,7 +10518,7 @@ def articulo_habilitado_armado_surtido(base_empresa: str, id_articulo: int) -> b
 
 
 def listar_packs_armado_surtido(base_empresa: str) -> List[Dict[str, Any]]:
-    """Packs terminados: artículos con articulo.tipo_art_fab = 'Fabricado 2da'."""
+    """Packs de 2da: «Fabricado 2da» + Terminado/Tercero con nombre terminado en «2da»."""
     if not (base_empresa or "").strip():
         return []
     try:
@@ -10477,14 +10528,14 @@ def listar_packs_armado_surtido(base_empresa: str) -> List[Dict[str, Any]]:
                 return []
             cursor.execute(
                 f"""
-                SELECT IDArt AS id_articulo,
-                       COALESCE(CodigoArticuloT, CAST(CodigoArticulo AS CHAR), '') AS codigo_articulo,
-                       COALESCE(NombreArticulo, '') AS descripcion_articulo
-                FROM {tbl}
-                WHERE COALESCE(TRIM(tipo_art_fab), '') = %s
-                ORDER BY CodigoArticuloT, IDArt
+                SELECT a.IDArt AS id_articulo,
+                       COALESCE(a.CodigoArticuloT, CAST(a.CodigoArticulo AS CHAR), '') AS codigo_articulo,
+                       COALESCE(a.NombreArticulo, '') AS descripcion_articulo,
+                       COALESCE(TRIM(a.tipo_art_fab), '') AS tipo_art_fab
+                FROM {tbl} a
+                WHERE {_sql_pack_armado_2da('a')}
+                ORDER BY a.CodigoArticuloT, a.IDArt
                 """,
-                [TIPO_ART_FAB_PACK_ARMADO_SURTIDO],
             )
             rows = cursor.fetchall()
         return [
@@ -10492,6 +10543,7 @@ def listar_packs_armado_surtido(base_empresa: str) -> List[Dict[str, Any]]:
                 "id_articulo": to_int_or_none(r.get("id_articulo")),
                 "codigo_articulo": str_or_default(r.get("codigo_articulo"), "-"),
                 "descripcion_articulo": str_or_default(r.get("descripcion_articulo"), "-"),
+                "tipo_art_fab": str_or_default(r.get("tipo_art_fab"), ""),
             }
             for r in rows
         ]
@@ -10647,7 +10699,7 @@ def listar_packs_armado_catalogo(
                 if not tbl or not columna_existe(cursor, tbl, "tipo_art_fab"):
                     return []
                 bulto_sql = _fragmento_sql_cantidad_promedio_bulto(cursor, tbl)
-                params: List[Any] = [TIPO_ART_FAB_PACK_ARMADO_SURTIDO]
+                params: List[Any] = []
                 filtro_ids = ""
                 if id_filtro:
                     ph = ",".join(["%s"] * len(id_filtro))
@@ -10663,7 +10715,7 @@ def listar_packs_armado_catalogo(
                            COALESCE(a.CodigoArticuloT, CAST(a.CodigoArticulo AS CHAR), '') AS codigo_articulo,
                            COALESCE(a.NombreArticulo, '') AS descripcion_articulo{bulto_sql}
                     FROM {tbl} a
-                    WHERE COALESCE(TRIM(a.tipo_art_fab), '') = %s
+                    WHERE {_sql_pack_armado_2da('a')}
                     {filtro_ids}
                     {filtro_busqueda if like_params else ''}
                     ORDER BY codigo_articulo, a.IDArt
@@ -10915,6 +10967,142 @@ def _max_packs_armado_1ra_bulk(
     return resultado
 
 
+def listar_componentes_armado_2da(
+    base_empresa: str,
+    id_deposito: Optional[int],
+    limit: int = 2000,
+) -> List[Dict[str, Any]]:
+    """
+    Pares sueltos disponibles para componer packs de 2da: artículos
+    ``tipo_art_fab = 'Fabricado'`` con saldo > 0 en el depósito de 2da selección.
+    """
+    dep = to_int_or_none(id_deposito)
+    if not (base_empresa or "").strip() or not dep:
+        return []
+    lim = max(1, int(limit or 2000))
+    try:
+        with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+            tbl_art = _nombre_tabla(cursor, "articulo")
+            tbl_sd = _nombre_tabla(cursor, "stock_deposito")
+            if not tbl_art or not tbl_sd or not columna_existe(cursor, tbl_art, "tipo_art_fab"):
+                return []
+            cursor.execute(
+                f"""
+                SELECT a.IDArt AS id_articulo,
+                       COALESCE(a.id_manual, '') AS codigo_manual,
+                       COALESCE(a.NombreArticulo, '') AS descripcion_articulo,
+                       sd.saldo AS saldo
+                FROM {tbl_sd} sd
+                INNER JOIN {tbl_art} a ON a.IDArt = sd.id_articulo
+                WHERE sd.id_deposito = %s
+                  AND COALESCE(sd.saldo, 0) > 0
+                  AND COALESCE(TRIM(a.tipo_art_fab), '') = %s
+                ORDER BY a.NombreArticulo, a.IDArt
+                LIMIT %s
+                """,
+                [int(dep), TIPO_ART_FAB_FABRICADO, lim],
+            )
+            rows = cursor.fetchall() or []
+        out = []
+        for r in rows:
+            id_a = to_int_or_none(r.get("id_articulo"))
+            if not id_a:
+                continue
+            try:
+                saldo = int(Decimal(str(r.get("saldo") or 0)))
+            except Exception:
+                saldo = 0
+            out.append({
+                "id_articulo": int(id_a),
+                "codigo_manual": str_codigo_manual_articulo(r.get("codigo_manual")),
+                "descripcion_articulo": str_or_default(r.get("descripcion_articulo"), "-"),
+                "saldo": saldo,
+            })
+        return out
+    except Exception as e:
+        logger.warning("listar_componentes_armado_2da %s: %s", base_empresa, e, exc_info=True)
+        return []
+
+
+def validar_composicion_libre_2da(
+    base_empresa: str,
+    armados: List[Dict[str, Any]],
+) -> Tuple[bool, Optional[str]]:
+    """
+    Reglas de la composición libre de Armado 2da (además de las reglas comunes):
+    - cada componente debe ser un artículo ``Fabricado`` (par suelto);
+    - si la presentación del pack se deduce del nombre (1P/2P/3P/2U…), la suma de
+      pares por pack de los componentes debe coincidir con esa presentación.
+    Si la presentación no se puede deducir, no se bloquea.
+    El saldo se valida dentro de la transacción con bloqueo de fila.
+    """
+    items = list(armados or [])
+    if not items or not (base_empresa or "").strip():
+        return True, None
+    ids: Set[int] = set()
+    for item in items:
+        id_pack = to_int_or_none(item.get("id_articulo_pack"))
+        if id_pack:
+            ids.add(int(id_pack))
+        for ln in item.get("lineas") or []:
+            id_c = to_int_or_none(ln.get("id_articulo"))
+            if id_c:
+                ids.add(int(id_c))
+    if not ids:
+        return True, None
+    try:
+        with mysql_cursor(base_empresa, dict_cursor=True) as cursor:
+            tbl = _nombre_tabla(cursor, "articulo")
+            if not tbl:
+                return False, "No se encontró la tabla de artículos."
+            ph = ",".join(["%s"] * len(ids))
+            cursor.execute(
+                f"""
+                SELECT IDArt, COALESCE(NombreArticulo, '') AS nombre,
+                       COALESCE(TRIM(tipo_art_fab), '') AS tipo
+                FROM {tbl}
+                WHERE IDArt IN ({ph})
+                """,
+                sorted(ids),
+            )
+            info: Dict[int, Dict[str, str]] = {}
+            for row in cursor.fetchall() or []:
+                id_a = to_int_or_none(row.get("IDArt") if isinstance(row, dict) else row[0])
+                if id_a:
+                    info[int(id_a)] = {
+                        "nombre": str_or_default(row.get("nombre") if isinstance(row, dict) else row[1], ""),
+                        "tipo": str_or_default(row.get("tipo") if isinstance(row, dict) else row[2], "").strip(),
+                    }
+    except Exception as e:
+        logger.warning("validar_composicion_libre_2da %s: %s", base_empresa, e, exc_info=True)
+        return False, "No se pudo validar la composición del armado de 2da."
+
+    for item in items:
+        id_pack = to_int_or_none(item.get("id_articulo_pack"))
+        pack = info.get(int(id_pack)) if id_pack else None
+        nombre_pack = (pack or {}).get("nombre") or str(id_pack)
+        total = 0
+        for ln in item.get("lineas") or []:
+            id_c = to_int_or_none(ln.get("id_articulo"))
+            qty = to_int_or_none(ln.get("cantidad_por_pack")) or 0
+            comp = info.get(int(id_c)) if id_c else None
+            if not comp:
+                return False, f"El componente {id_c} no existe."
+            if comp["tipo"] != TIPO_ART_FAB_FABRICADO:
+                return False, (
+                    f"El componente «{comp['nombre'] or id_c}» no es un par suelto Fabricado; "
+                    "solo se pueden usar pares sueltos del depósito de 2da selección."
+                )
+            total += int(qty)
+        presentacion = presentacion_pares_pack(nombre_pack)
+        if presentacion is not None and total != presentacion:
+            return False, (
+                f"La composición de «{nombre_pack}» suma {total} par(es) por pack, "
+                f"pero el pack es de {presentacion} ({presentacion}P)."
+            )
+    return True, None
+
+
 def _hay_stock_tipo_en_deposito(
     base_empresa: str,
     id_deposito: Optional[int],
@@ -11151,7 +11339,7 @@ def _listar_tablero_armado_2da(
     limit: int = 200,
 ) -> List[Dict[str, Any]]:
     """
-    Packs ``Fabricado 2da`` para la grilla.
+    Packs de 2da para la grilla: ``Fabricado 2da`` y Terminado/Tercero «… 2da».
 
     Criterio de armable (``solo_armable``):
     - con BOM: máx. packs > 0 según stock en depósito 2da selección;
@@ -11228,6 +11416,10 @@ def _listar_tablero_armado_2da(
             "a_armar": 0,
             "modo_armado": "2da",
             "tiene_bom": tiene_bom,
+            "tipo_art_fab": str_or_default(pack_meta.get("tipo_art_fab"), ""),
+            "presentacion_pares": presentacion_pares_pack(
+                pack_meta.get("descripcion_articulo")
+            ),
             "armable": armable,
             "primera_fecha_entrega": None,
             "primera_fecha_entrega_display": "—",
@@ -11631,6 +11823,14 @@ def _mpr_consumir_salida_componente_surtido(
     sd_row = cursor.fetchone()
     saldo_actual = Decimal(str(sd_row[1] or 0)) if sd_row else Decimal(0)
     saldo_despues = saldo_actual - qty_salida
+    # Revalidación con la fila bloqueada: el control previo se hace sin lock y dos
+    # armados simultáneos podrían dejar el saldo del componente en negativo.
+    if saldo_actual < qty_salida:
+        return (
+            orden,
+            f"Stock insuficiente de {codigo_art} en origen: "
+            f"tiene {saldo_actual}, se necesitan {qty_salida}.",
+        )
 
     if not usa_lote:
         orden += 1
@@ -12404,7 +12604,7 @@ def ejecutar_armado_surtido(
         return False, None, None, err_val
     if not articulo_habilitado_armado_surtido(base_empresa, id_articulo_pack):
         return False, None, None, (
-            f"El pack seleccionado no tiene tipo_art_fab '{TIPO_ART_FAB_PACK_ARMADO_SURTIDO}'."
+            "El pack seleccionado no es un pack de 2da (Fabricado 2da, o Terminado/Tercero con nombre terminado en «2da»)."
         )
 
     deposito_origen = int(to_int_or_none(deposito_origen) or 0)
@@ -12707,7 +12907,7 @@ def _ejecutar_items_lote_armado_stock(
             if not articulo_habilitado_armado_surtido(base_empresa, id_articulo_pack):
                 resultado["fallidos"].append(_item_fallido_lote_armado_surtido(
                     item,
-                    f"El pack seleccionado no tiene tipo_art_fab '{TIPO_ART_FAB_PACK_ARMADO_SURTIDO}'.",
+                    "El pack seleccionado no es un pack de 2da (Fabricado 2da, o Terminado/Tercero con nombre terminado en «2da»).",
                 ))
                 continue
             detalle_mov = _detalle_mov_armado_surtido(

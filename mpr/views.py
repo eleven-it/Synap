@@ -3975,7 +3975,22 @@ class ArmadoSurtidoView(MprLoginRequiredMixin, MprEscritorioVerMixin, TemplateVi
         context["base_empresa"] = base_empresa
         context["vista"] = "tablero"
         context["id_lista"] = to_int_or_none(self.request.GET.get("id_lista"))
-        return self._context_armado_tablero(context)
+        context = self._context_armado_tablero(context)
+        if modo == "2da":
+            componentes: List[Dict[str, Any]] = []
+            try:
+                from mpr.services import listar_componentes_armado_2da
+
+                componentes = listar_componentes_armado_2da(
+                    base_empresa, context.get("deposito_origen_default")
+                )
+            except Exception as e:
+                logger.warning("listar_componentes_armado_2da: %s", e, exc_info=True)
+            context["componentes_2da"] = componentes
+            context["componentes_2da_total_pares"] = sum(
+                int(c.get("saldo") or 0) for c in componentes
+            )
+        return context
 
 
     def post(self, request, *args, **kwargs):
@@ -3997,6 +4012,12 @@ class ArmadoSurtidoView(MprLoginRequiredMixin, MprEscritorioVerMixin, TemplateVi
 
         cabecera, armados, err_parse = _resolver_post_armado_surtido(request)
         cabecera["modo"] = modo
+        if modo == "2da" and (request.POST.get("composicion_libre_2da") or "").strip() == "1":
+            # Composición libre desde el tablero 2da: origen y destino fijos
+            # (2da selección → Terminado), sin depender de campos del formulario.
+            cabecera["deposito_origen"] = get_deposito_2da_seleccion_mpr(base_empresa)
+            cabecera["deposito_destino"] = get_deposito_terminado_mpr(base_empresa)
+            cabecera["accion"] = "aprobar"
         accion = str_or_default(cabecera.get("accion"), "aprobar").strip().lower()
         id_lista = cabecera.get("id_lista_produccion") or to_int_or_none(
             request.POST.get("id_lista") or request.GET.get("id_lista")

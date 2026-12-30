@@ -224,8 +224,10 @@ tr.armado-inicio-maquina > td {
                             {% endif %}
                             <td class="sticky left-20 z-10 bg-white px-3 py-2 dark:bg-slate-900">
                                 <span class="block text-sm font-semibold leading-snug text-slate-800 dark:text-slate-100">{{ fila.descripcion_articulo }}</span>
-                                {% if modo == '2da' and not fila.tiene_bom %}
-                                <span class="mt-0.5 block text-[10px] font-medium text-amber-700 dark:text-amber-300">Composición libre · stock Fabricado en 2da</span>
+                                {% if modo == '2da' %}
+                                <span class="mt-0.5 block text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                    Composición libre · {{ fila.tipo_art_fab|default:"" }}{% if fila.presentacion_pares %} · {{ fila.presentacion_pares }} par{{ fila.presentacion_pares|pluralize:"es" }} por pack{% endif %}
+                                </span>
                                 {% endif %}
                             </td>
                             <td class="border-l border-amber-100 px-2 py-2 text-right text-sm tabular-nums dark:border-amber-900/40 {% if fila.stock_terminado_es_negativo %}font-semibold text-rose-600 dark:text-rose-400{% else %}text-slate-600 dark:text-slate-400{% endif %}">{{ fila.stock_terminado_display }}</td>
@@ -233,7 +235,18 @@ tr.armado-inicio-maquina > td {
                                 {% if fila.tiene_bom %}{{ fila.max_armable }}{% else %}—{% endif %}
                             </td>
                             <td class="border-l border-emerald-100 bg-emerald-50/20 px-2 py-2 text-right dark:bg-emerald-950/10">
-                                {% if modo == '1ra' or fila.tiene_bom and fila.max_armable > 0 %}
+                                {% if modo == '2da' %}
+                                <button type="button"
+                                        data-componer-2da
+                                        data-id-pack="{{ fila.id_articulo }}"
+                                        data-pack-nombre="{{ fila.descripcion_articulo }}"
+                                        data-presentacion="{{ fila.presentacion_pares|default_if_none:'' }}"
+                                        @click="abrirComposicion2da($el)"
+                                        class="inline-flex h-8 items-center gap-1 rounded-md bg-amber-500 px-2.5 text-xs font-semibold text-amber-950 hover:bg-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400">
+                                    <span class="material-icons text-sm" aria-hidden="true">tune</span>
+                                    Componer
+                                </button>
+                                {% elif modo == '1ra' or fila.tiene_bom and fila.max_armable > 0 %}
                                 <input type="number" name="armar_{{ fila.id_articulo }}" data-armar-qty data-id-articulo="{{ fila.id_articulo }}"
                                        min="0" max="{{ fila.max_armable }}" step="1" inputmode="numeric"
                                        value=""
@@ -251,7 +264,7 @@ tr.armado-inicio-maquina > td {
                                 {% if modo == '1ra' %}
                                 Sin packs armables con resta pendiente y stock en Semi elaborado.
                                 {% else %}
-                                Sin packs <span class="font-medium">Fabricado 2da</span> con stock para armar en 2da selección.
+                                Sin packs de 2da (<span class="font-medium">Fabricado 2da</span> o Terminado/Tercero «2da») con pares sueltos en 2da selección.
                                 {% endif %}
                             </td>
                         </tr>
@@ -264,7 +277,7 @@ tr.armado-inicio-maquina > td {
                 {% if modo == '1ra' %}
                 Máx. armable = límite por semielaborados (BOM). Completá solo las filas a armar; el resto puede quedar vacío. La <strong>Fecha</strong> del chrome es la del MSTOCK al ejecutar y también filtra el panel «Ya armado» de ese día.
                 {% else %}
-                Packs con <span class="font-medium">tipo_art_fab = Fabricado 2da</span>. Con BOM: máx. según stock en 2da selección. Sin BOM: se listan si hay componentes Fabricado en origen (composición libre).
+                Packs de 2da: <span class="font-medium">Fabricado 2da</span> y Terminado/Tercero cuyo nombre termina en «2da». Se listan si hay pares sueltos Fabricado en 2da selección. <strong>Componer</strong> abre la composición libre: elegí los pares sueltos y los pares por pack.
                 {% endif %}
             </p>
         </div>
@@ -304,6 +317,99 @@ tr.armado-inicio-maquina > td {
             </div>
         </div>
         {% endif %}
+        {% if modo == '2da' %}
+        {{ componentes_2da|json_script:"componentes-2da" }}
+        <form id="form-armado-2da-libre" method="post" action="{% url 'mpr:armado' %}"
+              class="mpr-post-loading hidden"
+              data-mpr-loading-title="Ejecutando armado de 2da"
+              data-mpr-loading-subtitle="Descontando pares sueltos y sumando packs…">
+            {% csrf_token %}
+            <input type="hidden" name="vista" value="tablero">
+            <input type="hidden" name="modo" value="2da">
+            <input type="hidden" name="accion" value="aprobar">
+            <input type="hidden" name="composicion_libre_2da" value="1">
+            <input type="hidden" name="fecha_realizado" value="{{ fecha_realizado_default }}">
+            <input type="hidden" name="lote_json" id="lote-json-2da" value="">
+            <input type="hidden" name="filtros_qs" value="{{ filtros_qs }}">
+        </form>
+
+        {# Modal composición libre Armado 2da #}
+        <div x-show="comp2daOpen" x-cloak class="fixed inset-0 z-[60] flex items-center justify-center p-4"
+             @keydown.escape.window="comp2daOpen = false" role="dialog" aria-modal="true" aria-labelledby="comp2da-titulo">
+            <div class="fixed inset-0 bg-black/50" @click="comp2daOpen = false"></div>
+            <div class="relative flex max-h-[90dvh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800" @click.stop>
+                <div class="border-b border-slate-200 px-5 py-3 dark:border-slate-700">
+                    <h2 id="comp2da-titulo" class="text-base font-semibold text-slate-800 dark:text-slate-100">Armar pack de 2da · composición libre</h2>
+                    <p class="mt-0.5 text-sm font-medium text-amber-700 dark:text-amber-300" x-text="comp2daPackNombre"></p>
+                    <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        Origen: {{ nombre_deposito_origen }} (pares sueltos) → Destino: {{ nombre_deposito_destino }} (packs) · Fecha {{ fecha_realizado_default }}
+                    </p>
+                </div>
+                <div class="min-h-0 flex-1 space-y-3 overflow-auto px-5 py-3">
+                    <div class="flex flex-wrap items-end gap-3">
+                        <label class="text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Cantidad de packs
+                            <input type="number" min="1" step="1" inputmode="numeric" x-model.number="comp2daPacks"
+                                   class="mt-1 block w-28 rounded border border-slate-300 bg-white px-2 py-1 text-right text-sm font-semibold tabular-nums dark:border-slate-600 dark:bg-slate-700 dark:text-white">
+                        </label>
+                        <div class="text-xs text-slate-600 dark:text-slate-300">
+                            Presentación:
+                            <span class="font-semibold" x-text="comp2daPresentacion ? (comp2daPresentacion + ' par(es) por pack') : 'no indicada en el nombre'"></span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Pares sueltos que lleva cada pack</p>
+                        <template x-for="(ln, idx) in comp2daLineas" :key="ln.uid">
+                            <div class="mb-2 flex flex-wrap items-center gap-2">
+                                <select x-model.number="ln.id_articulo"
+                                        class="min-w-[16rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                                        aria-label="Par suelto componente">
+                                    <option value="">Elegí el par suelto…</option>
+                                    <template x-for="c in comp2daComponentes" :key="c.id_articulo">
+                                        <option :value="c.id_articulo" x-text="c.descripcion_articulo + ' · saldo ' + c.saldo + ' pares'"></option>
+                                    </template>
+                                </select>
+                                <label class="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
+                                    Pares por pack
+                                    <input type="number" min="1" step="1" inputmode="numeric" x-model.number="ln.cantidad_por_pack"
+                                           class="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right text-sm tabular-nums dark:border-slate-600 dark:bg-slate-700 dark:text-white">
+                                </label>
+                                <span class="w-32 text-right text-xs tabular-nums text-slate-500"
+                                      x-text="ln.id_articulo ? ('usa ' + consumoLinea2da(ln) + ' · saldo ' + saldoComponente2da(ln.id_articulo)) : ''"></span>
+                                <button type="button" @click="quitarLinea2da(idx)" class="rounded border px-2 py-1 text-xs text-rose-600" aria-label="Quitar componente">Quitar</button>
+                            </div>
+                        </template>
+                        <button type="button" @click="agregarLinea2da()"
+                                class="inline-flex items-center gap-1 rounded-md border border-amber-400 px-2.5 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 dark:text-amber-300">
+                            <span class="material-icons text-sm" aria-hidden="true">add</span> Agregar par suelto
+                        </button>
+                        <p x-show="comp2daComponentes.length === 0" class="mt-2 text-xs text-rose-600">No hay pares sueltos Fabricado con saldo en {{ nombre_deposito_origen }}.</p>
+                    </div>
+
+                    <div class="rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-900/40">
+                        <span class="text-slate-600 dark:text-slate-300">Total pares por pack:</span>
+                        <span class="font-semibold tabular-nums" :class="comp2daPresentacion && totalPorPack2da() !== comp2daPresentacion ? 'text-rose-600' : 'text-emerald-700'" x-text="totalPorPack2da()"></span>
+                        <span x-show="comp2daPresentacion" class="text-slate-500" x-text="' / ' + comp2daPresentacion"></span>
+                        <span class="ml-3 text-slate-600 dark:text-slate-300">Pares sueltos a descontar:</span>
+                        <span class="font-semibold tabular-nums" x-text="totalPorPack2da() * (parseInt(comp2daPacks, 10) || 0)"></span>
+                    </div>
+
+                    <ul x-show="erroresComposicion2da().length" class="list-disc space-y-0.5 rounded-lg border border-rose-200 bg-rose-50 px-5 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
+                        <template x-for="e in erroresComposicion2da()" :key="e"><li x-text="e"></li></template>
+                    </ul>
+                </div>
+                <div class="flex justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700">
+                    <button type="button" @click="comp2daOpen = false" class="rounded-lg border px-4 py-2 text-sm dark:border-slate-600 dark:text-slate-200">Cancelar</button>
+                    <button type="button" @click="confirmarComposicion2da()"
+                            :disabled="erroresComposicion2da().length > 0 || comp2daEnviando"
+                            class="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50">
+                        Armar packs de 2da
+                    </button>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
 </section>
 
@@ -327,6 +433,99 @@ window.armadoTableroState = function () {
     }
     return {
         armadoModalOpen: false,
+        comp2daOpen: false,
+        comp2daEnviando: false,
+        comp2daPackId: null,
+        comp2daPackNombre: '',
+        comp2daPresentacion: null,
+        comp2daPacks: 1,
+        comp2daLineas: [],
+        comp2daUid: 0,
+        comp2daComponentes: (function () {
+            var el = document.getElementById('componentes-2da');
+            if (!el) return [];
+            try { return JSON.parse(el.textContent || '[]') || []; } catch (_) { return []; }
+        })(),
+        abrirComposicion2da: function (btn) {
+            this.comp2daPackId = parseInt(btn.getAttribute('data-id-pack'), 10);
+            this.comp2daPackNombre = btn.getAttribute('data-pack-nombre') || '';
+            var pres = parseInt(btn.getAttribute('data-presentacion') || '', 10);
+            this.comp2daPresentacion = (isNaN(pres) || pres <= 0) ? null : pres;
+            this.comp2daPacks = 1;
+            this.comp2daLineas = [];
+            this.comp2daEnviando = false;
+            this.agregarLinea2da();
+            this.comp2daOpen = true;
+        },
+        agregarLinea2da: function () {
+            this.comp2daUid += 1;
+            this.comp2daLineas.push({ uid: this.comp2daUid, id_articulo: '', cantidad_por_pack: 1 });
+        },
+        quitarLinea2da: function (idx) {
+            this.comp2daLineas.splice(idx, 1);
+        },
+        saldoComponente2da: function (id) {
+            var n = parseInt(id, 10);
+            var c = this.comp2daComponentes.find(function (x) { return parseInt(x.id_articulo, 10) === n; });
+            return c ? parseInt(c.saldo, 10) || 0 : 0;
+        },
+        consumoLinea2da: function (ln) {
+            var packs = parseInt(this.comp2daPacks, 10) || 0;
+            var pp = parseInt(ln.cantidad_por_pack, 10) || 0;
+            return packs * pp;
+        },
+        totalPorPack2da: function () {
+            return this.comp2daLineas.reduce(function (acc, ln) {
+                if (!ln.id_articulo) return acc;
+                var pp = parseInt(ln.cantidad_por_pack, 10) || 0;
+                return acc + (pp > 0 ? pp : 0);
+            }, 0);
+        },
+        erroresComposicion2da: function () {
+            var errs = [];
+            var packs = parseInt(this.comp2daPacks, 10);
+            if (isNaN(packs) || packs < 1) errs.push('Indicá la cantidad de packs (entero mayor o igual a 1).');
+            var self = this;
+            var vistos = {};
+            var consumo = {};
+            var conArticulo = 0;
+            this.comp2daLineas.forEach(function (ln) {
+                var id = parseInt(ln.id_articulo, 10);
+                if (!id) return;
+                conArticulo += 1;
+                var pp = parseInt(ln.cantidad_por_pack, 10);
+                if (isNaN(pp) || pp < 1) errs.push('Cada par suelto debe tener pares por pack mayor o igual a 1.');
+                if (vistos[id]) errs.push('Hay un par suelto repetido: sumalo en una sola línea.');
+                vistos[id] = true;
+                consumo[id] = (consumo[id] || 0) + (isNaN(pp) ? 0 : pp) * (isNaN(packs) ? 0 : packs);
+            });
+            if (!conArticulo) errs.push('Agregá al menos un par suelto a la composición.');
+            Object.keys(consumo).forEach(function (id) {
+                var saldo = self.saldoComponente2da(id);
+                if (consumo[id] > saldo) {
+                    var c = self.comp2daComponentes.find(function (x) { return String(x.id_articulo) === String(id); });
+                    errs.push('Saldo insuficiente de ' + (c ? c.descripcion_articulo : id) + ': hay ' + saldo + ' pares y se necesitan ' + consumo[id] + '.');
+                }
+            });
+            if (this.comp2daPresentacion && conArticulo && this.totalPorPack2da() !== this.comp2daPresentacion) {
+                errs.push('La composición suma ' + this.totalPorPack2da() + ' par(es) por pack y el pack es de ' + this.comp2daPresentacion + '.');
+            }
+            return errs;
+        },
+        confirmarComposicion2da: function () {
+            if (this.erroresComposicion2da().length) return;
+            var lineas = this.comp2daLineas.filter(function (ln) { return parseInt(ln.id_articulo, 10); }).map(function (ln) {
+                return { id_articulo: parseInt(ln.id_articulo, 10), cantidad_por_pack: parseInt(ln.cantidad_por_pack, 10) };
+            });
+            var payload = { armados: [{ id_articulo_pack: this.comp2daPackId, cantidad_packs: parseInt(this.comp2daPacks, 10), lineas: lineas }] };
+            var form = document.getElementById('form-armado-2da-libre');
+            var input = document.getElementById('lote-json-2da');
+            if (!form || !input) return;
+            input.value = JSON.stringify(payload);
+            this.comp2daEnviando = true;
+            this.comp2daOpen = false;
+            form.submit();
+        },
         armadoCount: 0,
         armadoTotalPacks: 0,
         armadoEmpty: false,
@@ -368,6 +567,10 @@ window.armadoTableroState = function () {
                 msg = 'No se pudo grabar el armado.';
                 tipo = 'error';
                 titulo = 'Aviso';
+            }
+            if (nFail && '{{ modo }}' === '2da') {
+                var motivos = (resultado.fallidos || []).map(function (f) { return f && (f.error || f.mensaje) ? String(f.error || f.mensaje) : ''; }).filter(Boolean);
+                if (motivos.length) msg += ' ' + motivos.join(' ');
             }
             if (typeof window.mprShowAviso === 'function') {
                 window.mprShowAviso(msg, { tipo: tipo, titulo: titulo });

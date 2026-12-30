@@ -24,7 +24,7 @@ La vista POS/carrito (`?vista=pos`, plantilla `armado_surtido.html`) quedó **de
 
 ### Borrador / anulación / carrito (legacy backend)
 
-El POST con `lote_json` + `accion=borrador|aprobar|anular` sigue disponible en backend (tests / transición 2da). No hay UI POS para armarlo: Armado 2da en tablero aún no tiene composición libre.
+El POST con `lote_json` + `accion=borrador|aprobar|anular` sigue disponible en backend (tests / transición 2da). No hay UI POS para armarlo: Armado 2da en tablero aún no tiene composición libre. Desde el 30/12/2026 el tablero de Armado 2da tiene composición libre con el botón **Componer** (ver `docs/mpr/ARMADO_2DA_COMPOSICION_LIBRE.md`).
 
 ## Armado 2da en tablero
 

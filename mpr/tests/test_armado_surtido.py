@@ -132,9 +132,11 @@ class ListarPacksArmadoSurtidoTest(SimpleTestCase):
         self.assertEqual(packs[0]["id_articulo"], 10)
         self.assertEqual(packs[0]["codigo_articulo"], "PK01")
         sql = cursor.execute.call_args[0][0]
-        params = cursor.execute.call_args[0][1]
         self.assertIn("tipo_art_fab", sql)
-        self.assertEqual(params, [TIPO_ART_FAB_PACK_ARMADO_SURTIDO])
+        # Elegibilidad ampliada: Fabricado 2da + Terminado/Tercero «… 2da».
+        self.assertIn(TIPO_ART_FAB_PACK_ARMADO_SURTIDO, sql)
+        self.assertIn("'Terminado', 'Tercero'", sql)
+        self.assertIn("2da$", sql)
 
 
 class OptPuedeArmadoSurtidoTest(SimpleTestCase):
