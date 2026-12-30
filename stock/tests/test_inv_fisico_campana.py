@@ -78,10 +78,11 @@ class TiposArtFabElegiblesTest(SimpleTestCase):
         self.assertIn("a.tipo_art_fab", sql)
         self.assertIn("Terminado", params)
         self.assertIn("Fabricado", params)
-        # Fabricado 2da solo entra en depósitos de 2da selección
+        # Fabricado 2da solo entra en depósitos de tipo Terminado
         self.assertEqual(params.count("Fabricado 2da"), 1)
-        self.assertGreater(params.index("Fabricado 2da"), params.index("2daSeleccion"))
-        for deposito in ("Terminado", "Produccion", "SemiElaborado"):
+        _, terminado = svc._sql_filtro_articulos_deposito_inventario("Terminado")
+        self.assertEqual(set(terminado), {"Terminado", "Tercero", "Fabricado 2da"})
+        for deposito in ("2daSeleccion", "Produccion", "SemiElaborado"):
             _, otros = svc._sql_filtro_articulos_deposito_inventario(deposito)
             self.assertNotIn("Fabricado 2da", otros)
 
@@ -249,7 +250,9 @@ class CrearCampanaServiceTest(SimpleTestCase):
             if c.args and "stock_deposito" in c.args[0].lower() and "inner join" in c.args[0].lower()
         )
         tipos_terminados = svc.TIPOS_ART_FAB_POR_AMBITO[svc.AMBITO_TERMINADOS]
-        self.assertEqual(set(snapshot_args[1:]), set(tipos_terminados))
+        self.assertEqual(
+            set(snapshot_args[1:]), set(tipos_terminados) | {"Fabricado 2da"}
+        )
 
     @patch("stock.services.inventario_fisico.mysql_cursor")
     def test_crear_campana_inserta_lineas_snapshot_fabricados(self, mock_cursor_ctx):

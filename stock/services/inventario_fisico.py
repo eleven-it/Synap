@@ -161,38 +161,15 @@ def _sql_filtro_tipo_art_fab(alias: str = "a") -> Tuple[str, List[Any]]:
 
 
 TIPO_MPR_2DA_SELECCION = "2daSeleccion"
-# En 2da selección conviven los pares sueltos (mismo artículo «Fabricado» que en
-# primera, saldo en pares) y los packs de 2da (saldo en cantidad de packs).
+TIPO_MPR_TERMINADO = "Terminado"
+# La segunda suelta se guarda con el mismo artículo Fabricado (pares sueltos)
+# en el depósito 2daSeleccion. Los packs armados de 2da quedan en Terminado.
 TIPO_ART_FAB_SEGUNDA_SELECCION = "Fabricado"
 TIPO_ART_FAB_PACK_SEGUNDA_SELECCION = "Fabricado 2da"
-# El maestro no tiene flag, rubro ni marca para los packs de 2da cargados como
-# Terminado o Tercero: la única marca es el sufijo « 2da» del nombre.
-SUFIJO_NOMBRE_SEGUNDA_SELECCION = "% 2da"
 
 
 def es_deposito_segunda_seleccion(tipo_mpr: Any) -> bool:
     return str_or_default(tipo_mpr, "").strip() == TIPO_MPR_2DA_SELECCION
-
-
-def _sql_filtro_segunda_seleccion(
-    art_alias: str = "a",
-    saldo_expr: str = "sd.saldo",
-) -> Tuple[str, List[Any]]:
-    """Condición única de artículos para depósitos de 2da selección."""
-    tipo = f"COALESCE(TRIM({art_alias}.tipo_art_fab), '')"
-    nombre = f"LOWER(TRIM(COALESCE({art_alias}.NombreArticulo, '')))"
-    sql = (
-        f"({tipo} IN (%s, %s) "
-        f"OR ({tipo} IN (%s, %s) AND {nombre} LIKE %s) "
-        f"OR COALESCE({saldo_expr}, 0) <> 0)"
-    )
-    return sql, [
-        TIPO_ART_FAB_SEGUNDA_SELECCION,
-        TIPO_ART_FAB_PACK_SEGUNDA_SELECCION,
-        "Terminado",
-        "Tercero",
-        SUFIJO_NOMBRE_SEGUNDA_SELECCION,
-    ]
 
 
 def _sql_filtro_articulos_deposito_inventario(
@@ -202,18 +179,29 @@ def _sql_filtro_articulos_deposito_inventario(
 ) -> Tuple[str, List[Any]]:
     """Filtro único de artículos de campaña según el tipo_mpr del depósito.
 
-    - 2da selección: artículos ``Fabricado`` (pares sueltos), packs
-      ``Fabricado 2da`` y packs ``Terminado``/``Tercero`` cuyo nombre termina
-      en « 2da», aunque tengan saldo 0; más cualquier otro tipo con saldo distinto
-      de 0 en ese depósito. Los Terminado/Tercero que no son de 2da y no tienen
-      saldo no entran, para no inflar la campaña.
+    - 2da selección: artículos ``Fabricado`` (ahí vive la segunda, en pares),
+      incluidos los de saldo 0 para poder contar segunda encontrada sin saldo,
+      más cualquier otro tipo con saldo distinto de 0 en ese depósito (p. ej. un
+      Terminado cargado como stock inicial). Los packs de 2da sin saldo no
+      entran: al armarlos quedan en Terminado.
+    - Terminado: artículos ``Terminado`` y ``Tercero`` (incluidos los packs de
+      2da de esos tipos), más los packs ``Fabricado 2da``, aunque no tengan saldo.
     - Resto de depósitos: tipos de artículo del ámbito (sin cambios).
 
     ``saldo_expr`` es la columna de saldo del depósito: ``sd.saldo`` en la foto
     inicial y ``l.saldo_snapshot`` en catálogo/registro del contador.
     """
     if es_deposito_segunda_seleccion(tipo_mpr):
-        return _sql_filtro_segunda_seleccion(art_alias, saldo_expr)
+        return (
+            f"(COALESCE(TRIM({art_alias}.tipo_art_fab), '') = %s "
+            f"OR COALESCE({saldo_expr}, 0) <> 0)",
+            [TIPO_ART_FAB_SEGUNDA_SELECCION],
+        )
+    if str_or_default(tipo_mpr, "").strip() == TIPO_MPR_TERMINADO:
+        terminados = tipos_art_fab_para_ambito(AMBITO_TERMINADOS)
+        return _sql_filtro_tipo_art_fab_para_tipos(
+            [*sorted(terminados), TIPO_ART_FAB_PACK_SEGUNDA_SELECCION], art_alias
+        )
     return _sql_filtro_tipo_art_fab_para_tipos(
         tipos_art_fab_para_tipo_mpr(tipo_mpr), art_alias
     )
@@ -232,7 +220,10 @@ def _sql_filtro_art_por_ambito_deposito(
     condiciones: List[str] = []
     params: List[Any] = []
     for ambito, tipos_mpr in TIPOS_MPR_POR_AMBITO.items():
-        tipos_mpr_ambito = sorted(t for t in tipos_mpr if t != TIPO_MPR_2DA_SELECCION)
+        tipos_mpr_ambito = sorted(
+            t for t in tipos_mpr
+            if t not in (TIPO_MPR_2DA_SELECCION, TIPO_MPR_TERMINADO)
+        )
         if tipos_mpr_ambito:
             tipos_art = TIPOS_ART_FAB_POR_AMBITO[ambito]
             ph_mpr = ",".join(["%s"] * len(tipos_mpr_ambito))
@@ -243,12 +234,15 @@ def _sql_filtro_art_por_ambito_deposito(
             )
             params.extend(tipos_mpr_ambito)
             params.extend(tipos_art)
-    filtro_2da, params_2da = _sql_filtro_segunda_seleccion(art_alias, saldo_expr)
-    condiciones.append(
-        f"(TRIM(COALESCE({dep_alias}.tipo_mpr, '')) = %s AND {filtro_2da})"
-    )
-    params.append(TIPO_MPR_2DA_SELECCION)
-    params.extend(params_2da)
+    for tipo_dep in (TIPO_MPR_TERMINADO, TIPO_MPR_2DA_SELECCION):
+        filtro, params_filtro = _sql_filtro_articulos_deposito_inventario(
+            tipo_dep, art_alias, saldo_expr
+        )
+        condiciones.append(
+            f"(TRIM(COALESCE({dep_alias}.tipo_mpr, '')) = %s AND {filtro})"
+        )
+        params.append(tipo_dep)
+        params.extend(params_filtro)
     return f"({' OR '.join(condiciones)})", params
 
 
